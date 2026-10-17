@@ -1,0 +1,105 @@
+"""Teks tabel & grafik Bab IV dari wording.yaml (sumber teks, seperti config.py untuk angka)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+class WordingError(SystemExit):
+    """Kesalahan di wording.yaml; dicetak sebagai pesan biasa, bukan traceback."""
+
+
+class Text:
+    """Teks satu grafik/tabel. `text("kunci", nilai=...)` mengisi {placeholder}."""
+
+    def __init__(self, scope: str, entries: Mapping[str, Any], common: Mapping[str, Any]):
+        self.scope = scope
+        self.entries = entries
+        self.common = common
+
+    def __call__(self, key: str, **values: Any) -> str:
+        return self._fill(f"{self.scope}.{key}", self._get(self.entries, key, self.scope), values)
+
+    def col(self, key: str) -> str:
+        """Nama kolom; parameter algoritma & nama model diambil dari bagian `umum`."""
+        columns = self.entries.get("kolom", {})
+        if key in columns:
+            return str(columns[key])
+        if key in self.common.get("parameter", {}):
+            return self.param(key)
+        if key in self.common.get("model", {}):
+            return self.model(key)
+        raise WordingError(f"wording.yaml: {self.scope}.kolom tidak punya '{key}'")
+
+    def cols(self, keys) -> list[str]:
+        return [self.col(k) for k in keys]
+
+    def row(self, key: str, **values: Any) -> str:
+        rows = self._get(self.entries, "baris", self.scope)
+        return self._fill(
+            f"{self.scope}.baris.{key}", self._get(rows, key, f"{self.scope}.baris"), values
+        )
+
+    def model(self, name: str) -> str:
+        return str(self.common.get("model", {}).get(name, name))
+
+    def param(self, name: str) -> str:
+        return str(self.common.get("parameter", {}).get(name, name))
+
+    def common_text(self, *keys: str) -> Any:
+        node: Any = self.common
+        for i, key in enumerate(keys):
+            node = self._get(node, key, ".".join(("umum", *keys[:i])))
+        return node
+
+    def param_label(self, label: str) -> str:
+        """'inertia 0.7 · cognitive 1.5' -> 'w 0,7 · c1 1,5' sesuai umum.parameter."""
+        for name, symbol in self.common.get("parameter", {}).items():
+            label = label.replace(name, str(symbol))
+        return label.replace(".", ",")
+
+    @staticmethod
+    def _get(node: Mapping, key: str, where: str) -> Any:
+        if not isinstance(node, Mapping) or key not in node:
+            raise WordingError(f"wording.yaml: {where} tidak punya '{key}'")
+        return node[key]
+
+    @staticmethod
+    def _fill(where: str, template: Any, values: Mapping[str, Any]) -> str:
+        try:
+            return str(template).format(**values)
+        except KeyError as exc:
+            available = ", ".join(f"{{{k}}}" for k in values) or "tidak ada"
+            raise WordingError(
+                f"wording.yaml: {where} memakai {{{exc.args[0]}}}; yang tersedia: {available}"
+            ) from None
+
+
+class Wording:
+    def __init__(self, path: Path | str):
+        path = Path(path)
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise WordingError(f"wording.yaml tidak bisa dibaca:\n{exc}") from None
+        for section in ("umum", "grafik", "tabel"):
+            if section not in data:
+                raise WordingError(f"wording.yaml: bagian '{section}' tidak ada")
+        self.data = data
+
+    def figure(self, name: str) -> Text:
+        return Text(
+            f"grafik.{name}", Text._get(self.data["grafik"], name, "grafik"), self.data["umum"]
+        )
+
+    def table(self, name: str) -> Text:
+        return Text(
+            f"tabel.{name}", Text._get(self.data["tabel"], name, "tabel"), self.data["umum"]
+        )
+
+    def section(self, name: str) -> Text:
+        return Text(name, Text._get(self.data, name, "wording.yaml"), self.data["umum"])

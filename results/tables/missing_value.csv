@@ -1,0 +1,10 @@
+Keterangan,Jumlah
+Bar awal,12940
+Slot jam yang seharusnya pasar buka,13554
+Slot hilang,619
+Lubang (rangkaian slot hilang),36
+Lubang dibiarkan (libur / tutup lebih awal),26
+Lubang diisi forward fill,10
+Bar diisi forward fill,69
+Bar bertimestamp :30 digeser,24
+Bar akhir,13009

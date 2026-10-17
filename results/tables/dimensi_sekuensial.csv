@@ -1,0 +1,4 @@
+Bagian,Jumlah bar,Stride,Sampel,Timestep,Fitur,Horizon
+Latih,7737,1,7599,115,14,24
+Validasi,2579,1,2441,115,14,24
+Uji,2579,24,102,115,14,24

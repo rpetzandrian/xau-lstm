@@ -1,0 +1,66 @@
+[project]
+name = "xauusd-lstm"
+version = "0.1.0"
+description = "Implementasi LSTM untuk prediksi harga XAU/USD jangka pendek, dioptimasi dengan PSO & DE"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+
+dependencies = [
+    "numpy>=1.26,<2.2",
+    "pandas>=2.2",
+    "scikit-learn>=1.5",
+    "tensorflow>=2.18,<2.21",
+    "yfinance>=0.2.50",
+    "fredapi>=0.5.2",
+    "matplotlib>=3.9",
+    "seaborn>=0.13",
+    "python-dotenv>=1.0",
+    "tqdm>=4.66",
+    "pyyaml>=6.0.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+
+[tool.uv]
+package = false
+
+# Cadangan untuk editor yang memakai pyright/Pylance (VS Code asli, Zed, PyCharm
+# via plugin) — isinya setara [tool.pyrefly] di atas. Pyrefly sendiri tidak
+# butuh blok ini; dipertahankan supaya proyek ini tetap waras dibuka di editor
+# lain tanpa perlu setel ulang.
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["."]
+include = ["src", "tests", "config.py", "main.py"]
+
+# "off" tetap melaporkan import tak ketemu dan error sintaks — itu yang berguna
+# di editor. Inferensi tipenya dimatikan karena stub pandas terlalu longgar
+# untuk kode seperti ini (pd.Timestamp dideklarasikan bisa mengembalikan NaT),
+# sehingga memunculkan puluhan galat palsu yang hanya bisa dibungkam dengan
+# cast(). Pyrefly lebih akurat dan dibiarkan memeriksa penuh. Lapisan lint utama
+# tetap ruff: F821 nama tak terdefinisi, F401 import tak terpakai, B bugbear.
+typeCheckingMode = "off"
+
+# Pyrefly adalah type checker/LSP Python yang dipakai Antigravity (extension
+# meta.pyrefly). Tanpa blok ini dia menebak interpreter sendiri, sehingga
+# pandas/numpy/yfinance/pytest muncul sebagai [missing-import] padahal semuanya
+# terpasang di .venv. search-path menaruh root proyek di jalur pencarian supaya
+# `import src.*` dan `import config` ikut kebaca — keduanya tidak diinstal
+# sebagai paket, jadi hanya ketemu lewat root.
+[tool.pyrefly]
+python-interpreter = ".venv/bin/python"
+search-path = ["."]
+project-includes = ["src", "tests", "config.py", "main.py"]
+
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,15 @@
+Komponen,Nilai
+Unit LSTM,50.0
+Dropout,0.2
+Learning rate,0.001
+Epoch maksimal,100.0
+Patience early stopping,10.0
+Epoch berjalan,44.0
+Epoch terbaik,34.0
+RMSE return validasi,0.01570078730583191
+Arah benar t+24 validasi (%),55.06355063550635
+Korelasi prediksi-aktual validasi,0.10909498703559647
+Sebaran prediksi validasi,0.001303036930039525
+Sebaran prediksi / sebaran aktual (%),8.265944933293474
+Prediksi t+24 positif validasi (%),80.29496108152397
+Return t+24 aktual positif validasi (%),56.28840639082343

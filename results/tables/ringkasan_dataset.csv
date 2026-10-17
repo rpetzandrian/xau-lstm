@@ -1,0 +1,6 @@
+Data,Sumber,Frekuensi,Mulai,Akhir,Jumlah,Satuan
+Harga emas OHLCV,"Yahoo Finance, GC=F",per jam (H1),2024-06-25,2026-09-28,12940,bar
+Indeks dolar (proksi DXY),"FRED, DTWEXBGS",harian (hari kerja),2023-01-03,2026-09-18,930,observasi
+Federal Funds Rate,"FRED, DFF",harian,2023-01-01,2026-09-24,1363,observasi
+CPI,"FRED, CPIAUCSL",bulanan,2023-01-01,2026-08-01,43,observasi
+Riwayat rilis CPI,ALFRED (vintage FRED),per rilis,2023-01-01,2026-09-11,1195,baris vintage (44 rilis dipakai)

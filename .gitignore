@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment
+.venv/
+.env
+
+# Data & artefak hasil run (jangan di-commit, bisa di-regenerate)
+data/raw/*.csv
+data/processed/*.csv
+data/processed/*.npz
+results/models/*
+results/figures/*
+results/logs/*
+results/evaluation/*
+results/ablation/*
+backups/*
+!.gitkeep
+
+# Bundel Kaggle (make kaggle-bundle)
+dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

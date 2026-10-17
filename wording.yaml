@@ -1,0 +1,406 @@
+# =============================================================================
+# wording.yaml — SEMUA teks tabel & grafik Bab IV ada di sini.
+#
+# Cara pakai:
+#   1. Ubah teks di sebelah kanan tanda titik dua.
+#   2. Jalankan:  make laporan
+#      -> results/figures/ dan results/tables/ dibuat ulang (±1 menit, tanpa melatih ulang).
+#
+# Aturan:
+#   - {nama} diisi otomatis dari data. Boleh dipindah posisinya, tapi namanya jangan diubah.
+#   - "\n" di dalam tanda kutip = pindah baris (hanya berlaku kalau teks diberi tanda kutip).
+#   - Teks yang mengandung titik dua (:), #, {, atau diawali angka sebaiknya diberi tanda kutip.
+#   - Format angka tabel ikut nama kolom: berakhiran (%) atau (poin) -> 2 desimal,
+#     (R) -> 3 desimal. Kolom persen tetap berisi nilai yang sudah dikali 100.
+#   - Indentasi pakai spasi (bukan tab), 2 spasi per tingkat.
+# =============================================================================
+
+umum:
+  # Nama model yang tampil di grafik & tabel (kiri = nama di kode, jangan diubah).
+  model:
+    Baseline: Baseline
+    LSTM-PSO: LSTM-PSO
+    LSTM-DE: LSTM-DE
+    PSO: PSO
+    DE: DE
+  # Simbol parameter algoritma.
+  parameter:
+    inertia: w
+    cognitive: c1
+    social: c2
+    max_velocity: Vmax
+    mutation: F
+    crossover: CR
+  periode:
+    latih: Latih
+    validasi: Validasi
+    uji: Uji
+  ya: ya
+  tidak: tidak
+  hari:
+    Monday: Senin
+    Tuesday: Selasa
+    Wednesday: Rabu
+    Thursday: Kamis
+    Friday: Jumat
+    Saturday: Sabtu
+    Sunday: Minggu
+
+# -----------------------------------------------------------------------------
+# GRAFIK — nama bagian = nama file di results/figures/
+# -----------------------------------------------------------------------------
+grafik:
+  01_harga_periode:
+    label_periode: "{periode} · {perubahan}%"
+    sumbu_y: Harga penutupan (USD)
+
+  02_loss_baseline:
+    loss_latih: Loss latih
+    loss_validasi: Loss validasi
+    epoch_terbaik: epoch terbaik {epoch}
+    sumbu_x: Epoch
+    sumbu_y: Loss MSE (skala log)
+
+  03_konvergensi_pso_de:
+    label_akhir: "{model} {skor}"
+    sumbu_x: Iterasi / generasi (0 = inisialisasi)
+    sumbu_y: RMSE return validasi terbaik
+
+  04_aktual_vs_prediksi:
+    prediksi: Prediksi {model}
+    aktual: Aktual
+    sumbu_x: Waktu (bar H1 perdagangan, data uji)
+    sumbu_y: Harga (USD)
+
+  05_rmse_per_horizon:
+    label_horizon: "t+{jam}"
+    sumbu_x: Horizon prediksi
+    sumbu_y: RMSE (USD)
+
+  06_arah_naik_turun:
+    saat_naik: "Saat harga naik\n({jumlah} jendela)"
+    saat_turun: "Saat harga turun\n({jumlah} jendela)"
+    sumbu_y: Ketepatan arah t+24 (data uji)
+
+  07_winrate:
+    judul_panel: "RR 1:{rr}"
+    keterangan_impas: garis abu-abu = titik impas {impas}%
+    sumbu_y: WinRate
+
+  08_ablasi:
+    panel_rmse: "RMSE return validasi\n(lebih kecil = lebih baik)"
+    panel_mae: "MAE data uji (USD)\n(lebih kecil = lebih baik)"
+    kombinasi:
+      A0: A0 · harga + teknikal
+      A1: A1 · + Fibonacci
+      A2: A2 · + makro
+      A3: A3 · semua fitur (= baseline)
+
+  09_window:
+    label_window: "{window}\n({hari} hari)"
+    panel_rmse: "RMSE return validasi\nselisih terbesar {selisih}%"
+    panel_mae: "MAE data uji (USD)\nselisih terbesar {selisih}%"
+    panel_winrate: WinRate data uji
+    label_rr: "RR 1:{rr} · {winrate}%"
+    titik_impas: titik impas {impas}%
+    sumbu_x: Panjang window input (bar H1) · arsiran = window yang dipakai ({dipakai} bar)
+
+  10_penyaringan:
+    judul_panel: "{algoritma}: skor penyaringan per kombinasi\n(berwarna = {top} terbaik, lanjut konfirmasi)"
+    label_kombinasi: "{peringkat}. {kombinasi}"
+    sumbu_x: RMSE return validasi (lebih kecil = lebih baik)
+
+  11_konfirmasi:
+    judul_panel: "{algoritma}: skor pencarian terbaik per iterasi"
+    label_kombinasi: "{kombinasi}"
+    label_terpilih: "{kombinasi} (terpilih)"
+    sumbu_x: Iterasi / generasi (0 = inisialisasi)
+    sumbu_y: RMSE return validasi (skor pencarian)
+
+# -----------------------------------------------------------------------------
+# TABEL — nama bagian = nama file di results/tables/ (tanpa .csv)
+#   judul  : judul tabel di semua_tabel.md & README.md
+#   subbab : subbab Bab IV
+#   kolom  : nama kolom (kiri = nama di kode, jangan diubah)
+#   baris  : label baris untuk tabel berbentuk "keterangan - nilai"
+# -----------------------------------------------------------------------------
+tabel:
+  ringkasan_dataset:
+    judul: Ringkasan dataset
+    subbab: "4.2"
+    kolom:
+      data: Data
+      sumber: Sumber
+      frekuensi: Frekuensi
+      mulai: Mulai
+      akhir: Akhir
+      jumlah: Jumlah
+      satuan: Satuan
+    isi:
+      harga: {data: Harga emas OHLCV, sumber: "Yahoo Finance, {kode}", frekuensi: per jam (H1), satuan: bar}
+      dxy: {data: Indeks dolar (proksi DXY), sumber: "FRED, {kode}", frekuensi: harian (hari kerja), satuan: observasi}
+      fed_funds: {data: Federal Funds Rate, sumber: "FRED, {kode}", frekuensi: harian, satuan: observasi}
+      cpi: {data: CPI, sumber: "FRED, {kode}", frekuensi: bulanan, satuan: observasi}
+      vintage: {data: Riwayat rilis CPI, sumber: ALFRED (vintage FRED), frekuensi: per rilis, satuan: "baris vintage ({rilis} rilis dipakai)"}
+
+  missing_value:
+    judul: Hasil penanganan missing value
+    subbab: "4.3.1"
+    kolom:
+      keterangan: Keterangan
+      jumlah: Jumlah
+    baris:
+      bar_awal: Bar awal
+      slot_buka_diharapkan: Slot jam yang seharusnya pasar buka
+      slot_hilang: Slot hilang
+      lubang: Lubang (rangkaian slot hilang)
+      lubang_dibiarkan: Lubang dibiarkan (libur / tutup lebih awal)
+      lubang_diisi: Lubang diisi forward fill
+      bar_diisi: Bar diisi forward fill
+      bar_digeser: "Bar bertimestamp :30 digeser"
+      bar_akhir: Bar akhir
+
+  lubang_diisi:
+    judul: Daftar lubang yang diisi forward fill
+    subbab: "4.3.1"
+    kolom:
+      mulai_utc: Mulai (UTC)
+      mulai_lokal: Mulai (New York)
+      hari: Hari
+      bar: Bar
+
+  pembagian_data:
+    judul: Pembagian data kronologis
+    subbab: "4.3.2"
+    kolom:
+      bagian: Bagian
+      jumlah_bar: Jumlah bar
+      mulai: Mulai
+      akhir: Akhir
+      harga_awal: Harga awal
+      harga_akhir: Harga akhir
+      perubahan: Perubahan (%)
+
+  di_luar_rentang:
+    judul: Proporsi nilai di luar [0, 1] setelah MinMax
+    subbab: "4.3.3"
+    kolom:
+      fitur: Fitur
+      dipakai: Dipakai model
+      diclip: Di-clip
+      validasi: Validasi (%)
+      uji: Uji (%)
+
+  korelasi_fibonacci:
+    judul: Korelasi antar fitur Fibonacci (rumus absolut, dipakai)
+    subbab: "4.4.2"
+    kolom:
+      rasio: Rasio
+
+  korelasi_fibonacci_bertanda:
+    judul: Korelasi antar fitur Fibonacci (rumus bertanda)
+    subbab: "4.4.2"
+    kolom:
+      rasio: Rasio
+
+  dimensi_sekuensial:
+    judul: Dimensi data sekuensial
+    subbab: "4.4.4"
+    kolom:
+      bagian: Bagian
+      jumlah_bar: Jumlah bar
+      stride: Stride
+      sampel: Sampel
+      timestep: Timestep
+      fitur: Fitur
+      horizon: Horizon
+
+  baseline:
+    judul: Konfigurasi dan hasil baseline
+    subbab: "4.5.1"
+    kolom:
+      komponen: Komponen
+      nilai: Nilai
+    baris:
+      units: Unit LSTM
+      dropout: Dropout
+      learning_rate: Learning rate
+      epochs: Epoch maksimal
+      patience: Patience early stopping
+      epochs_run: Epoch berjalan
+      best_epoch: Epoch terbaik
+      val_rmse: RMSE return validasi
+      val_da: Arah benar t+24 validasi (%)
+      val_corr: Korelasi prediksi-aktual validasi
+      val_spread: Sebaran prediksi validasi
+      spread_ratio: Sebaran prediksi / sebaran aktual (%)
+      val_pos_pred: Prediksi t+24 positif validasi (%)
+      val_pos_actual: Return t+24 aktual positif validasi (%)
+
+  rmse_horizon_validasi:
+    judul: RMSE return baseline per horizon (validasi)
+    subbab: "4.5.1"
+    kolom:
+      horizon: Horizon
+      rmse: RMSE return (%)
+
+  window:
+    judul: Hasil pencarian panjang window input
+    subbab: "4.5.2"
+    kolom:
+      window: Window (bar)
+      hari: Hari trading
+      epochs_run: Epoch berjalan
+      best_epoch: Epoch terbaik
+      val_return_rmse: RMSE return validasi
+      val_da_t24: Arah t+24 validasi (%)
+      test_MAE: MAE uji
+      test_RMSE: RMSE uji
+      test_MAPE: MAPE uji (%)
+      test_R2: R2 uji
+      test_da_t24: Arah t+24 uji (%)
+      win_rate_rr1: WinRate RR 1:1 (%)
+      ev_rr1: EV RR 1:1 (R)
+      win_rate_rr2: WinRate RR 1:2 (%)
+      ev_rr2: EV RR 1:2 (R)
+
+  hasil_optimasi:
+    judul: Hasil optimasi PSO dan DE (model final)
+    subbab: "4.6"
+    kolom:
+      algoritma: Algoritma
+      units: Unit
+      dropout: Dropout
+      learning_rate: Learning rate
+      search_score: Skor pencarian
+      best_iteration: Iterasi terbaik
+      epochs_run: Epoch berjalan
+      best_epoch: Epoch terbaik
+      val_rmse_final: RMSE return validasi final
+
+  penyaringan:
+    judul: "Tuning tahap 1: penyaringan {algoritma}"
+    subbab: "4.6"
+    kolom:
+      peringkat: Peringkat
+      kombinasi: Kombinasi
+      best_units: Unit
+      best_dropout: Dropout
+      best_learning_rate: Learning rate
+      best_iteration: Iterasi terbaik
+      n_candidates: Kandidat unik dilatih
+      screen_score: Skor penyaringan
+
+  konfirmasi:
+    judul: "Tuning tahap 2: konfirmasi {algoritma}"
+    subbab: "4.6"
+    kolom:
+      peringkat_penyaringan: Peringkat penyaringan
+      kombinasi: Kombinasi
+      best_units: Unit
+      best_dropout: Dropout
+      best_learning_rate: Learning rate
+      best_iteration: Iterasi terbaik
+      n_candidates: Kandidat unik dilatih
+      screen_score: Skor penyaringan
+      search_score: Skor pencarian penuh
+      val_return_rmse: RMSE return validasi final
+      val_da_t24: Arah t+24 validasi (%)
+      test_MAE: MAE uji
+      test_RMSE: RMSE uji
+      test_da_t24: Arah t+24 uji (%)
+      win_rate_rr1: WinRate RR 1:1 (%)
+      ev_rr1: EV RR 1:1 (R)
+      win_rate_rr2: WinRate RR 1:2 (%)
+      ev_rr2: EV RR 1:2 (R)
+
+  metrik_uji:
+    judul: Hasil pada data uji
+    subbab: "4.7.1"
+    kolom:
+      model: Model
+      MAE: MAE
+      RMSE: RMSE
+      MAPE: MAPE (%)
+      R2: R2
+      DA_t24: Arah t+24 (%)
+      DA_all: Arah semua jam (%)
+
+  rmse_horizon_uji:
+    judul: RMSE per horizon pada data uji (USD)
+    subbab: "4.7.2"
+    kolom:
+      horizon: Horizon
+
+  perilaku_prediksi:
+    judul: "Perilaku prediksi: validasi vs uji"
+    subbab: "4.7.2"
+    kolom:
+      ukuran: Ukuran
+    baris:
+      spread_val: Sebaran prediksi validasi
+      spread_test: Sebaran prediksi uji
+      corr_val: Korelasi validasi
+      corr_test: Korelasi uji
+      pos_pred_test: Menebak naik t+24 uji (%)
+      correct_up: Benar saat harga naik uji (%)
+      correct_down: Benar saat harga turun uji (%)
+      pos_actual_test: Return t+24 aktual naik uji (%)
+
+  winrate:
+    judul: WinRate dan expected value
+    subbab: "4.8"
+    format_rr: "1:{rr}"
+    kolom:
+      model: Model
+      rr: RR
+      signals: Sinyal
+      wins: Menang
+      losses: Kalah
+      ambiguous: Ambigu
+      win_rate: WinRate (%)
+      breakeven: Titik impas (%)
+      margin: Selisih (poin)
+      ev: Expected value (R)
+
+  komposisi_sinyal:
+    judul: Komposisi sinyal (RR 1:1)
+    subbab: "4.8"
+    kolom:
+      model: Model
+      buy: Buy
+      winrate_buy: WinRate buy (%)
+      sell: Sell
+      winrate_sell: WinRate sell (%)
+      ambiguous: Trade ambigu
+      median_sl: Median jarak SL (USD)
+
+  ablasi:
+    judul: Hasil ablasi fitur
+    subbab: "4.9"
+    kolom:
+      kode: Kode
+      n_features: Jumlah fitur
+      val_return_rmse: RMSE return validasi
+      val_vs_naive_pct: Selisih vs naif validasi (%)
+      val_da_t24: Arah t+24 validasi (%)
+      test_MAE: MAE uji
+      test_RMSE: RMSE uji
+      test_da_t24: Arah t+24 uji (%)
+
+  ablasi_perilaku_prediksi:
+    judul: Perilaku prediksi per kombinasi fitur (data uji)
+    subbab: "4.9"
+    kolom:
+      kode: Kode
+      spread: Sebaran prediksi uji
+      pos_pred: Menebak naik t+24 (%)
+      correct_down: Benar saat harga turun (%)
+
+# Teks berkas ringkasan di results/tables/
+berkas_tabel:
+  judul_semua: Semua tabel Bab IV
+  keterangan_semua: Angka berformat Indonesia. Dibuat ulang dengan `make laporan`.
+  baris_sumber: "§{subbab} · `{file}` · sumber: {sumber}"
+  judul_indeks: Tabel Bab IV
+  kolom_indeks: [File, Isi, Subbab, Sumber]
