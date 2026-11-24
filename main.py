@@ -23,6 +23,8 @@ STAGES = (
     "confirm_de",
     "evaluate",
     "ablation",
+    "e1",
+    "horizon",
     "window_search",
     "figures",
     "tables",
@@ -285,10 +287,13 @@ def stage_train_baseline() -> None:
     train_and_evaluate("baseline", config.BASELINE_CONFIG)
 
 
-def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> dict:
+def train_and_evaluate(
+    run_name: str, hyperparams: dict, dataset_path=None, target_scale=None
+) -> dict:
     """Latih satu model, evaluasi di data uji, dan simpan artefaknya.
 
-    Dipakai baseline, model final PSO/DE, dan ablasi.
+    Dipakai baseline, model final PSO/DE, ablasi, dan E1. target_scale (per horizon):
+    y dibagi sebelum dilatih, prediksi dikali balik, jadi metrik tetap di skala asli.
     """
     import hashlib
 
@@ -315,15 +320,19 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
 
     model = build_lstm_model(
         input_shape=data["X_train"].shape[1:],
-        output_length=config.FORECAST_HORIZON,
+        output_length=data["y_train"].shape[1],
         **hyperparams,
     )
+    y_train, y_val = data["y_train"], data["y_val"]
+    if target_scale is not None:
+        target_scale = np.asarray(target_scale, dtype="float32")
+        y_train, y_val = y_train / target_scale, y_val / target_scale
     history = train_model(
         model,
         data["X_train"],
-        data["y_train"],
+        y_train,
         data["X_val"],
-        data["y_val"],
+        y_val,
         epochs=config.EPOCHS,
         batch_size=config.BATCH_SIZE,
         patience=config.EARLY_STOPPING_PATIENCE,
@@ -331,6 +340,8 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
 
     y_pred_val = model.predict(data["X_val"], verbose=0)
     y_pred_test = model.predict(data["X_test"], verbose=0)
+    if target_scale is not None:
+        y_pred_val, y_pred_test = y_pred_val * target_scale, y_pred_test * target_scale
     anchors = data["anchor_prices_test"]
     actual = returns_to_price(anchors, data["y_test"])
     predicted = returns_to_price(anchors, y_pred_test)
@@ -372,7 +383,8 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
             if "clip_columns" in data.files
             else [],
             "sequence_length": int(data["X_train"].shape[1]),
-            "forecast_horizon": config.FORECAST_HORIZON,
+            "forecast_horizon": int(data["y_train"].shape[1]),
+            "target_scale": None if target_scale is None else target_scale.tolist(),
             "epochs": config.EPOCHS,
             "batch_size": config.BATCH_SIZE,
             "early_stopping_patience": config.EARLY_STOPPING_PATIENCE,
@@ -404,7 +416,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         f"val return RMSE {metrics['val_return_rmse']:.5f} "
         f"(naif {metrics['val_return_rmse_naive']:.5f})"
     )
-    print(f"    test ({test_model['n_windows']} jendela 24 jam):")
+    print(f"    test ({test_model['n_windows']} jendela {data['y_test'].shape[1]} jam):")
     for label, m in (("model", test_model), ("naif ", test_naive)):
         print(
             f"      {label}  MAE {m['MAE']:8.2f} | RMSE {m['RMSE']:8.2f} | "
@@ -895,6 +907,264 @@ def stage_ablation() -> None:
             index=False, float_format=lambda v: f"{v:.5f}" if abs(v) < 1 else f"{v:.3f}"
         )
     )
+    print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
+
+
+def _official_runs(data) -> dict:
+    """Run resmi terbaru tiap model EVAL_MODELS: label -> (run_name, run_dir, hyperparams)."""
+    import json
+
+    import numpy as np
+
+    from src.utils.run_store import latest_run_dir
+
+    runs = {}
+    for label, run_name in config.EVAL_MODELS.items():
+        run = latest_run_dir(config.RUNS_DIR, run_name, seed=config.RANDOM_SEED)
+        if run is None:
+            raise FileNotFoundError(f"Belum ada run resmi {run_name}/ — latih model resminya dulu.")
+        saved = np.load(run / "predictions.npz")
+        if not np.array_equal(saved["anchor_times_test"], data["anchor_times_test"]):
+            raise ValueError(f"{run} dilatih dari dataset.npz yang berbeda — latih ulang.")
+        hyperparams = json.loads((run / "config.json").read_text())["hyperparams"]
+        runs[label] = (run_name, run, hyperparams)
+    return runs
+
+
+def _compare_variants(variants: dict, data, out_dir) -> pd.DataFrame:
+    """Ringkasan varian eksperimen: skill & arah per horizon (validasi), metrik uji, trading.
+
+    variants[nama] = {model, varian, hyperparams, run_dir, val, test, signal}. val/test
+    (lebar = horizon yang dibandingkan) untuk metrik; signal untuk trading (arah kolom
+    terakhir). Menulis summary.csv, horizon.csv, trading_summary.csv, dan trades ke out_dir.
+    """
+    import numpy as np
+
+    from src.evaluation.metrics import compare_models, directional_accuracy, return_rmse
+    from src.features import returns_to_price
+
+    width = next(iter(variants.values()))["val"].shape[1]
+    y_val, y_test = data["y_val"][:, :width], data["y_test"][:, :width]
+    anchors = data["anchor_prices_test"]
+    test = compare_models(
+        returns_to_price(anchors, y_test),
+        y_test,
+        {n: (returns_to_price(anchors, v["test"]), v["test"]) for n, v in variants.items()},
+    ).rename(columns={"DA_t24": f"DA_t{width}"})  # compare_models: arah kolom terakhir
+    features = pd.read_csv(config.FEATURES_CSV, index_col="datetime", parse_dates=["datetime"])
+    bars = pd.read_csv(config.PRICE_CLEAN_CSV, index_col="datetime", parse_dates=["datetime"])
+    trading = simulate_trading(
+        {n: v["signal"] for n, v in variants.items()}, data, features, bars, out_dir
+    )
+
+    report = [h for h in config.EXPERIMENT_REPORT_HORIZONS if h <= width]
+    zero_rmse = np.sqrt((y_val**2).mean(axis=0))
+    rows, horizon_rows = [], []
+    for name, v in variants.items():
+        # RMSE per horizon untuk naskah; skill (vs prediksi return 0) hanya alat analisis.
+        rmse = np.sqrt(((y_val - v["val"]) ** 2).mean(axis=0))
+        skill = (1 - rmse / zero_rmse) * 100
+        da = [directional_accuracy(y_val, v["val"], h) for h in range(width)]
+        horizon_rows += [
+            {
+                "model": v["model"],
+                "varian": v["varian"],
+                "horizon": h + 1,
+                "val_rmse": r,
+                "val_skill_pct": sk,
+                "val_da": d,
+            }
+            for h, (r, sk, d) in enumerate(zip(rmse, skill, da, strict=True))
+        ]
+        val_rmse = return_rmse(y_val, v["val"])
+        row = {
+            "model": v["model"],
+            "varian": v["varian"],
+            **v["hyperparams"],
+            "val_return_rmse": val_rmse,
+            "val_skill_pct": (1 - val_rmse / return_rmse(y_val, np.zeros_like(y_val))) * 100,
+            **{f"val_rmse_t{h}": rmse[h - 1] for h in report},
+            **{f"val_skill_t{h}": skill[h - 1] for h in report},
+            **{f"val_da_t{h}": da[h - 1] for h in report},
+            **{f"test_{k}": x for k, x in test.loc[name].items()},
+        }
+        for t in trading[trading["model"] == name].itertuples(index=False):
+            row[f"win_rate_rr{t.rr_ratio:g}"] = t.win_rate
+            row[f"ev_rr{t.rr_ratio:g}"] = t.expected_value_r
+        row["run_dir"] = str(v["run_dir"].relative_to(config.ROOT_DIR))
+        rows.append(row)
+
+    summary = pd.DataFrame(rows)
+    summary.to_csv(out_dir / "summary.csv", index=False)
+    pd.DataFrame(horizon_rows).to_csv(out_dir / "horizon.csv", index=False)
+    trading.to_csv(out_dir / "trading_summary.csv", index=False)
+    print(
+        summary.drop(columns=["run_dir"])
+        .set_index(["model", "varian"])
+        .T.to_string(float_format=lambda x: f"{x:.5f}" if abs(x) < 1 else f"{x:.3f}")
+    )
+    return summary
+
+
+def stage_e1() -> None:
+    """Eksperimen E1: target per horizon diskalakan std data latih, dibanding model resmi.
+
+    Hyperparameter tiap model diambil dari run resmi terbaru, jadi yang berbeda hanya
+    penskalaan target. Run disimpan terpisah (e1_*), model resmi tidak disentuh.
+    Dinilai dari validasi; metrik uji & trading hanya dilaporkan.
+    """
+    import numpy as np
+
+    from src.utils.run_store import new_run_dir, save_json
+
+    for path in (config.DATASET_NPZ, config.FEATURES_CSV, config.PRICE_CLEAN_CSV):
+        if not path.exists():
+            raise FileNotFoundError(f"{path} belum ada — jalankan --stage build_features.")
+    data = np.load(config.DATASET_NPZ)
+    scale = data["y_train"].std(axis=0)
+    print(
+        "    std target latih: "
+        + ", ".join(f"t+{h} {scale[h - 1]:.5f}" for h in config.EXPERIMENT_REPORT_HORIZONS)
+    )
+
+    variants = {}  # resmi lalu E1 per model
+    for label, (run_name, run, hyperparams) in _official_runs(data).items():
+        print(f"    ===== {label}-E1")
+        metrics = train_and_evaluate(f"e1_{run_name}", hyperparams, target_scale=scale)
+        for name, variant, run_dir in (
+            (label, "resmi", run),
+            (f"{label}-E1", "E1", metrics["run_dir"]),
+        ):
+            p = np.load(run_dir / "predictions.npz")
+            variants[name] = {
+                "model": label,
+                "varian": variant,
+                "hyperparams": hyperparams,
+                "run_dir": run_dir,
+                "val": p["y_pred_val"],
+                "test": p["y_pred_test"],
+                "signal": p["y_pred_test"],
+            }
+
+    out_dir = new_run_dir(config.RESULTS_DIR, "e1")
+    print("    Ringkasan E1 (skill = % lebih baik dari prediksi return 0; dipilih dari validasi):")
+    _compare_variants(variants, data, out_dir)
+    save_json({"target_scale": scale.tolist()}, out_dir / "target_scale.json")
+    print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
+
+
+def stage_horizon() -> None:
+    """Eksperimen horizon: model khusus t+1..t+H dibanding model resmi t+24.
+
+    Dataset = dataset.npz dengan target dipotong ke H kolom pertama, jadi X dan semua
+    jendela identik; yang berbeda hanya panjang output. Hyperparameter dari run resmi.
+    Metrik dibandingkan di horizon 1..H (prediksi model resmi ikut dipotong). Trading:
+    model resmi dengan sinyal t+24 dan t+H, model baru dengan sinyal t+H.
+    Run h{H}_* & dataset_h{H}.npz terpisah; model & dataset resmi tidak disentuh.
+    """
+    import numpy as np
+
+    from src.utils.run_store import new_run_dir
+
+    for path in (config.DATASET_NPZ, config.FEATURES_CSV, config.PRICE_CLEAN_CSV):
+        if not path.exists():
+            raise FileNotFoundError(f"{path} belum ada — jalankan --stage build_features.")
+    data = np.load(config.DATASET_NPZ)
+    h = config.HORIZON_EXPERIMENT
+    if not 1 <= h < data["y_train"].shape[1]:
+        raise ValueError(f"HORIZON_EXPERIMENT harus 1..{data['y_train'].shape[1] - 1}")
+    path = config.PROCESSED_DIR / f"dataset_h{h}.npz"
+    np.savez_compressed(
+        path,
+        **{
+            k: data[k][:, :h] if k.startswith(("y_", "target_times_")) else data[k]
+            for k in data.files
+        },
+    )
+    print(f"    dataset t+{h}: {path.relative_to(config.ROOT_DIR)} (X & jendela = dataset.npz)")
+
+    variants = {}  # per model: resmi sinyal t+24, resmi sinyal t+H, model t+H
+    for label, (run_name, run, hyperparams) in _official_runs(data).items():
+        print(f"    ===== {label} t+{h}")
+        metrics = train_and_evaluate(f"h{h}_{run_name}", hyperparams, dataset_path=path)
+        official = np.load(run / "predictions.npz")
+        new = np.load(metrics["run_dir"] / "predictions.npz")
+        common = {"model": label, "hyperparams": hyperparams}
+        val, test = official["y_pred_val"][:, :h], official["y_pred_test"][:, :h]
+        variants[f"{label}-t24"] = {
+            **common,
+            "varian": "resmi t+24, sinyal t+24",
+            "kunci": "resmi",
+            "run_dir": run,
+            "val": val,
+            "test": test,
+            "signal": official["y_pred_test"],
+        }
+        variants[f"{label}-t24-s{h}"] = {
+            **common,
+            "varian": f"resmi t+24, sinyal t+{h}",
+            "kunci": "resmi_pendek",
+            "run_dir": run,
+            "val": val,
+            "test": test,
+            "signal": test,
+        }
+        variants[f"{label}-t{h}"] = {
+            **common,
+            "varian": f"model t+{h}",
+            "kunci": "baru",
+            "run_dir": metrics["run_dir"],
+            "val": new["y_pred_val"],
+            "test": new["y_pred_test"],
+            "signal": new["y_pred_test"],
+        }
+
+    out_dir = new_run_dir(config.RESULTS_DIR, "horizon")
+    print(
+        f"    Ringkasan horizon (metrik di t+1..t+{h} untuk semua varian; dipilih dari "
+        "validasi; skill = vs prediksi return 0, hanya alat analisis):"
+    )
+    summary = _compare_variants(variants, data, out_dir)
+
+    # Grafik: perubahan RMSE per horizon, arah validasi per horizon, WinRate per varian.
+    from src.evaluation import plots
+    from src.evaluation.metrics import directional_accuracy, rmse_per_horizon
+    from src.features import returns_to_price
+    from src.utils.wording import Wording
+
+    wording = Wording(config.WORDING_YAML)
+    anchors, y_val = data["anchor_prices_test"], data["y_val"][:, :h]
+    actual = returns_to_price(anchors, data["y_test"][:, :h])
+    change, direction, winrate = {}, {}, {}
+    for label in config.EVAL_MODELS:
+        off, new = variants[f"{label}-t24"], variants[f"{label}-t{h}"]
+        val_rmse = {
+            k: np.sqrt(((y_val - v["val"]) ** 2).mean(axis=0))
+            for k, v in (("off", off), ("new", new))
+        }
+        test_rmse = {
+            k: rmse_per_horizon(actual, returns_to_price(anchors, v["test"]))
+            for k, v in (("off", off), ("new", new))
+        }
+        change[label] = {
+            "validasi": val_rmse["new"] / val_rmse["off"] - 1,
+            "uji": test_rmse["new"] / test_rmse["off"] - 1,
+        }
+        direction[label] = {
+            k: [directional_accuracy(y_val, v["val"], i) for i in range(h)]
+            for k, v in (("resmi", off), ("baru", new))
+        }
+    for v, row in zip(variants.values(), summary.itertuples(index=False), strict=True):
+        winrate.setdefault(v["model"], {})[v["kunci"]] = {
+            rr: getattr(row, f"win_rate_rr{rr:g}") for rr in config.RR_RATIOS
+        }
+    for fn, name, values in (
+        (plots.plot_horizon_rmse_change, "h1_perubahan_rmse", change),
+        (plots.plot_horizon_direction, "h2_arah_validasi", direction),
+        (plots.plot_horizon_winrate, "h3_winrate", winrate),
+    ):
+        fn(values, h, out_dir / f"{name}.png", wording.figure(name))
+    print("    grafik: h1_perubahan_rmse.png, h2_arah_validasi.png, h3_winrate.png")
     print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
 
 
@@ -1449,6 +1719,8 @@ STAGE_FUNCS = {
     "confirm_de": stage_confirm_de,
     "evaluate": stage_evaluate,
     "ablation": stage_ablation,
+    "e1": stage_e1,
+    "horizon": stage_horizon,
     "window_search": stage_window_search,
     "figures": stage_figures,
     "tables": stage_tables,

@@ -130,6 +130,13 @@ ABLATION_FEATURE_SETS = {
     "A3": FEATURE_COLUMNS,
 }
 
+# Eksperimen tambahan (hyperparameter = run resmi EVAL_MODELS, model resmi tidak disentuh):
+# - E1: target tiap horizon dibagi std-nya di data latih (tanpa dikurangi rata-rata)
+#   supaya loss MSE tidak didominasi horizon jauh.
+# - Horizon: model khusus t+1..t+HORIZON_EXPERIMENT, target = kolom awal dataset.npz.
+HORIZON_EXPERIMENT = 12
+EXPERIMENT_REPORT_HORIZONS = (1, 3, 6, 12, 24)  # horizon yang jadi kolom ringkasan
+
 # --------------------------------------------------------------------------
 # Optimasi hyperparameter (PSO & DE)
 # --------------------------------------------------------------------------

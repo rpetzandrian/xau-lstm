@@ -117,6 +117,32 @@ grafik:
     sumbu_x: Iterasi / generasi (0 = inisialisasi)
     sumbu_y: RMSE return validasi (skor pencarian)
 
+  # Eksperimen horizon (make horizon) -> results/horizon/<waktu>/; {h} = HORIZON_EXPERIMENT
+  h1_perubahan_rmse:
+    panel_validasi: "Validasi · RMSE return"
+    panel_uji: "Uji · RMSE harga (USD)"
+    keterangan: di bawah 0 = model t+{h} lebih baik dari model resmi t+24 pada horizon yang sama
+    label_horizon: "t+{jam}"
+    sumbu_x: Horizon prediksi
+    sumbu_y: Perubahan RMSE model t+{h} vs model resmi
+
+  h2_arah_validasi:
+    resmi: Model resmi t+24
+    baru: Model t+{h}
+    keterangan: garis abu-abu = 50%
+    label_horizon: "t+{jam}"
+    sumbu_x: Horizon prediksi
+    sumbu_y: Ketepatan arah (validasi)
+
+  h3_winrate:
+    judul_panel: "RR 1:{rr}"
+    keterangan_impas: garis abu-abu = titik impas {impas}%
+    varian:
+      resmi: Resmi, sinyal t+24
+      resmi_pendek: "Resmi, sinyal t+{h}"
+      baru: "Model t+{h}, sinyal t+{h}"
+    sumbu_y: WinRate (data uji)
+
 # -----------------------------------------------------------------------------
 # TABEL — nama bagian = nama file di results/tables/ (tanpa .csv)
 #   judul  : judul tabel di semua_tabel.md & README.md

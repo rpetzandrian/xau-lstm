@@ -9,7 +9,7 @@
 PY   := uv run python
 
 .DEFAULT_GOAL := help
-.PHONY: help setup fetch features baseline pso de optimize screen-pso screen-de confirm-pso confirm-de train-all evaluate ablation window figures tables laporan \
+.PHONY: help setup fetch features baseline pso de optimize screen-pso screen-de confirm-pso confirm-de train-all evaluate ablation e1 horizon window figures tables laporan \
         lint lint-fix check runs kaggle-bundle clean-results clean-processed clean-cache
 
 help: ## Tampilkan daftar perintah
@@ -60,6 +60,12 @@ evaluate: ## 3.7-3.8  Bandingkan model di data uji + simulasi trading RR 1:1 & 1
 ablation: ## Bab IV  Ablasi fitur A0-A3 (kontribusi Fibonacci & makro, ±16 menit)
 	@$(PY) main.py --stage ablation
 
+e1: ## Eksperimen E1: target per horizon diskalakan std latih (3 model, ±10 menit), hasil di results/e1/
+	@$(PY) main.py --stage e1
+
+horizon: ## Eksperimen horizon: model khusus t+12 vs resmi t+24 (3 model, ±10 menit), hasil di results/horizon/
+	@$(PY) main.py --stage horizon
+
 window: ## Bab IV  Cari panjang window input (baseline, 5 kandidat, ±1 jam)
 	@$(PY) main.py --stage window_search
 
@@ -104,7 +110,8 @@ print(pd.read_csv(p).to_string(index=False) if p.exists() else 'Belum ada run �
 
 clean-results: ## Hapus semua hasil eksperimen (model, evaluasi, ablasi, window, tuning, grafik, tabel); data & cache aman
 	@echo "  Akan dihapus : results/models/*, results/evaluation/, results/ablation/,"
-	@echo "                 results/window_search/, results/tuning/, results/tables/,"
+	@echo "                 results/window_search/, results/e1/, results/horizon/,"
+	@echo "                 results/tuning/, results/tables/,"
 	@echo "                 results/_uji/, results/figures/*, results/logs/runs.csv"
 	@echo "  Tetap aman   : data/raw/, data/processed/, results/optimization_cache/"
 	@echo "                 (hapus cache manual: rm -rf results/optimization_cache)"
@@ -113,7 +120,7 @@ clean-results: ## Hapus semua hasil eksperimen (model, evaluasi, ablasi, window,
 		case "$$ans" in y|Y) ;; *) echo "  Dibatalkan, tidak ada yang dihapus."; exit 0;; esac; \
 	fi; \
 	find results/models results/figures -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf {} +; \
-	rm -rf results/evaluation results/ablation results/window_search results/tuning \
+	rm -rf results/evaluation results/ablation results/window_search results/e1 results/horizon results/tuning \
 		results/tables results/_uji; \
 	rm -f results/logs/runs.csv; \
 	echo "  Hasil eksperimen dihapus. Mulai ulang dari: make baseline (atau make features bila data berubah)"

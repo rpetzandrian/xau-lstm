@@ -46,6 +46,8 @@ make de          # 3.6.2    optimasi DE + latih LSTM-DE final
 make evaluate    # 3.7–3.8  metrik, grafik, simulasi trading
 make ablation    # Bab IV   kontribusi kelompok fitur (A0–A3)
 make window      # Bab IV   cari panjang window input (baseline)
+make e1          # Eksperimen E1: target per horizon diskalakan std data latih
+make horizon     # Eksperimen horizon: model khusus t+12 vs model resmi t+24
 make screen-pso  # Bab IV   tuning tahap 1: penyaringan kombinasi PSO
 make screen-de   # Bab IV   tuning tahap 1: penyaringan kombinasi DE
 make confirm-pso RANK=1  # tuning tahap 2: konfirmasi penuh 1 kombinasi (RANK 1–4)
@@ -72,6 +74,8 @@ make kaggle-bundle  # bungkus kode + data untuk Kaggle (lihat bagian Kaggle)
 | `make ablation` | Latih 4 kombinasi fitur (A0 harga+teknikal, A1 +Fibonacci, A2 +makro, A3 lengkap) dengan setting baseline | `main.py --stage ablation` |
 | `make screen-pso` / `make screen-de` | Tuning tahap 1: semua kombinasi parameter (PSO 12, DE 9) dengan anggaran 6 × (5+1) dan 1/4 jendela latih, diurutkan dari skor | `main.py --stage screen_pso` / `screen_de` |
 | `make confirm-pso RANK=k` / `make confirm-de RANK=k` | Tuning tahap 2: pencarian penuh (110 evaluasi) + model final untuk kombinasi peringkat k (1–4); jalankan satu per satu, tabel konfirmasi diperbarui tiap selesai. Skor kandidat di-cache di `results/optimization_cache/` | `main.py --stage confirm_pso --rank k` |
+| `make e1` | Eksperimen E1: latih ulang Baseline, LSTM-PSO, LSTM-DE (hyperparameter dari run resmi) dengan target tiap horizon dibagi std-nya di data latih, lalu bandingkan dengan model resmi (skill & DA per horizon di validasi, metrik uji, trading). Run di `results/models/e1_*`, ringkasan di `results/e1/`; model resmi tidak tertimpa | `main.py --stage e1` |
+| `make horizon` | Eksperimen horizon: latih Baseline, LSTM-PSO, LSTM-DE (hyperparameter dari run resmi) dengan output t+1..t+12 (`HORIZON_EXPERIMENT`); dataset `dataset_h12.npz` = `dataset.npz` dengan target dipotong, jadi jendelanya identik. Metrik dibandingkan di horizon 1–12; trading untuk sinyal t+24 resmi, sinyal t+12 dari model resmi, dan model t+12. Run di `results/models/h12_*`; ringkasan + 3 grafik (`h1_perubahan_rmse.png`, `h2_arah_validasi.png`, `h3_winrate.png`, teks di `wording.yaml`) di `results/horizon/`; model resmi tidak tertimpa | `main.py --stage horizon` |
 | `make window` | Latih baseline dengan window input 23/46/69/115/230 bar (anchor disamakan), pilih dari RMSE validasi | `main.py --stage window_search` |
 | `make train-all` | Baseline, PSO, lalu DE | |
 | `make runs` | Tabel ringkasan semua run dari `results/logs/runs.csv` | |

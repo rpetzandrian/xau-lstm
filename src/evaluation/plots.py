@@ -11,6 +11,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # render ke file, tanpa jendela GUI
 import matplotlib.dates as mdates  # noqa: E402
+import matplotlib.lines  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.ticker  # noqa: E402
 import numpy as np  # noqa: E402
@@ -594,4 +595,172 @@ def plot_screening(
         )
         _label(ax, xlabel=text("sumbu_x"))
     fig.tight_layout()
+    return _save(fig, path)
+
+
+def _horizon_ticks(ax: plt.Axes, horizon: int, text: Text) -> None:
+    ticks = [t for t in (1, 3, 6, 9, 12, 18, 24) if t <= horizon]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([text("label_horizon", jam=t) for t in ticks])
+
+
+def plot_horizon_rmse_change(
+    change: Mapping[str, Mapping[str, np.ndarray]], horizon: int, path: Path | str, text: Text
+) -> Path:
+    """Perubahan RMSE per horizon (rasio − 1) model t+H vs model resmi; panel validasi & uji."""
+    models = list(change)
+    colors = model_colors(models)
+    panels = [("validasi", text("panel_validasi")), ("uji", text("panel_uji"))]
+    fig, axes = _new_figure(1, 2, figsize=(10, 4.2))
+    for ax, (key, title) in zip(axes, panels, strict=True):
+        _style(ax)
+        ax.axhline(0, color=MUTED, linewidth=1)
+        for name in models:
+            values = change[name][key]
+            ax.plot(
+                np.arange(1, len(values) + 1),
+                values,
+                color=colors[name],
+                linewidth=2,
+                marker="o",
+                markersize=4,
+                label=text.model(name),
+            )
+        _horizon_ticks(ax, horizon, text)
+        ax.yaxis.set_major_formatter(_id_formatter(0, percent=True))
+        ax.set_title(title, loc="left", color=INK, fontsize=10.5, fontweight="bold")
+        _label(ax, xlabel=text("sumbu_x"))
+    _label(axes[0], ylabel=text("sumbu_y", h=horizon))
+    _legend(axes[0], loc="best")
+    fig.text(0.99, 0.01, text("keterangan", h=horizon), ha="right", color=MUTED, fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    return _save(fig, path)
+
+
+def plot_horizon_direction(
+    accuracy: Mapping[str, Mapping[str, Sequence[float]]],
+    horizon: int,
+    path: Path | str,
+    text: Text,
+) -> Path:
+    """Ketepatan arah validasi per horizon: model resmi (putus-putus) vs model t+H (utuh)."""
+    models = list(accuracy)
+    colors = model_colors(models)
+    fig, axes = _new_figure(1, len(models), figsize=(4 * len(models), 3.8), sharey=True)
+    for ax, name in zip(np.atleast_1d(axes), models, strict=True):
+        _style(ax)
+        ax.axhline(0.5, color=MUTED, linewidth=1)
+        for key, style in (("resmi", "--"), ("baru", "-")):
+            values = accuracy[name][key]
+            ax.plot(
+                np.arange(1, len(values) + 1),
+                values,
+                color=colors[name],
+                linewidth=2,
+                linestyle=style,
+            )
+        _horizon_ticks(ax, horizon, text)
+        ax.yaxis.set_major_formatter(_id_formatter(0, percent=True))
+        ax.set_title(text.model(name), loc="left", color=INK, fontsize=10.5, fontweight="bold")
+        _label(ax, xlabel=text("sumbu_x"))
+    first = np.atleast_1d(axes)[0]
+    _label(first, ylabel=text("sumbu_y"))
+    proxies = [
+        matplotlib.lines.Line2D([], [], color=INK_SECONDARY, linewidth=2, linestyle=style)
+        for style in ("--", "-")
+    ]
+    first.legend(
+        proxies,
+        [text("resmi"), text("baru", h=horizon)],
+        frameon=False,
+        fontsize=9,
+        labelcolor=INK_SECONDARY,
+        loc="best",
+    )
+    fig.text(0.99, 0.01, text("keterangan"), ha="right", color=MUTED, fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    return _save(fig, path)
+
+
+def plot_horizon_winrate(
+    winrate: Mapping[str, Mapping[str, Mapping[float, float]]],
+    horizon: int,
+    path: Path | str,
+    text: Text,
+) -> Path:
+    """WinRate per model untuk tiga varian sinyal (bentuk penanda), panel per rasio RR."""
+    models = list(winrate)
+    colors = model_colors(models)
+    variants = list(next(iter(winrate.values())))
+    markers = dict(zip(variants, ("o", "s", "D"), strict=False))
+    offsets = dict(zip(variants, np.linspace(-0.25, 0.25, len(variants)), strict=True))
+    ratios = sorted(next(iter(next(iter(winrate.values())).values())))
+    fig, axes = _new_figure(
+        1, len(ratios), figsize=(5.2 * len(ratios), 4.4), sharey=True, squeeze=False
+    )
+    for ax, rr in zip(axes[0], ratios, strict=True):
+        _style(ax)
+        breakeven = 1 / (1 + rr)
+        ax.axhline(breakeven, color=MUTED, linewidth=1)
+        for i, name in enumerate(models):
+            for variant in variants:
+                x, y = i + offsets[variant], winrate[name][variant][rr]
+                ax.plot(
+                    x,
+                    y,
+                    markers[variant],
+                    color=colors[name],
+                    markersize=8,
+                    markeredgecolor=SURFACE,
+                    markeredgewidth=1.5,
+                    zorder=3,
+                )
+                ax.annotate(
+                    id_number(y * 100, 0) + "%",
+                    (x, y),
+                    xytext=(0, 8),
+                    textcoords="offset points",
+                    ha="center",
+                    color=INK_SECONDARY,
+                    fontsize=8,
+                )
+        ax.set_xticks(range(len(models)))
+        ax.set_xticklabels([text.model(m) for m in models], color=INK_SECONDARY, fontsize=9.5)
+        ax.set_xlim(-0.6, len(models) - 0.4)
+        ax.set_title(
+            text("judul_panel", rr=id_number(rr, 0)),
+            loc="left",
+            color=INK,
+            fontsize=11,
+            fontweight="bold",
+        )
+        ax.text(
+            1.0,
+            1.02,
+            text("keterangan_impas", impas=id_number(breakeven * 100, 1)),
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            color=MUTED,
+            fontsize=8.5,
+        )
+        ax.yaxis.set_major_formatter(_id_formatter(0, percent=True))
+    _label(axes[0, 0], ylabel=text("sumbu_y"))
+    labels = text.entries.get("varian", {})
+    proxies = [
+        matplotlib.lines.Line2D(
+            [], [], marker=markers[v], color=INK_SECONDARY, linestyle="", markersize=7
+        )
+        for v in variants
+    ]
+    fig.legend(
+        proxies,
+        [str(labels.get(v, v)).format(h=horizon) for v in variants],
+        loc="lower center",
+        ncol=len(variants),
+        frameon=False,
+        fontsize=9,
+        labelcolor=INK_SECONDARY,
+    )
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
     return _save(fig, path)
