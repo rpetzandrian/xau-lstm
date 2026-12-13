@@ -21,7 +21,9 @@ def anchor_positions(
     """
     if seq_len < 1 or horizon < 1 or stride < 1:
         raise ValueError("seq_len, horizon, dan stride harus >= 1")
+    # Anchor pertama harus punya cukup bar di belakangnya untuk satu jendela input.
     start = seq_len - 1 if first_anchor is None else max(seq_len - 1, first_anchor)
+    # Anchor terakhir harus masih punya `horizon` bar di depannya untuk target.
     return np.arange(start, n_bars - horizon, stride)
 
 
@@ -38,9 +40,11 @@ def build_sequences(
 
     Jendela tidak melintasi batas split karena dibentuk per split.
     """
+    # Fitur dan harga harus berada di waktu yang sama.
     if not df.index.equals(close.index):
         raise ValueError("Index fitur dan close harus sama persis")
 
+    # Ambil nilai fitur dan pastikan tidak ada yang kosong.
     features = df[list(feature_columns)].to_numpy(dtype="float32")
     if np.isnan(features).any():
         raise ValueError("Fitur masih mengandung NaN")
@@ -49,15 +53,19 @@ def build_sequences(
     # Disimpan sebagai datetime64 UTC tanpa zona (format .npz tidak menyimpan tz).
     times = (index if index.tz is None else index.tz_convert("UTC").tz_localize(None)).to_numpy()
 
+    # Tentukan posisi anchor, lalu posisi input (t-114..t) dan target (t+1..t+24) relatif ke anchor.
     anchors = anchor_positions(len(df), seq_len, horizon, stride, first_anchor)
     input_offsets = np.arange(-seq_len + 1, 1)
     target_offsets = np.arange(1, horizon + 1)
 
+    # Ambil potongan fitur untuk input dan harga masa depan untuk target.
     X = features[anchors[:, None] + input_offsets]
     future = prices[anchors[:, None] + target_offsets]
     anchor_prices = prices[anchors]
+    # Target = perubahan harga relatif terhadap Close di anchor.
     y = future / anchor_prices[:, None] - 1
 
+    # Simpan juga harga dan waktu anchor untuk mengembalikan prediksi ke USD.
     return {
         "X": X,
         "y": y.astype("float32"),

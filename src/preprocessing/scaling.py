@@ -19,6 +19,7 @@ def fit_scaler(
 
 def apply_scaler(scaler: MinMaxScaler, df: pd.DataFrame) -> pd.DataFrame:
     """Transform kolom yang dipakai saat fit; kolom lain dibiarkan apa adanya."""
+    # Pakai kolom dan min/max yang sama dengan saat fit di data latih.
     columns = list(scaler.feature_names_in_)
     out = df.copy()
     out[columns] = scaler.transform(df[columns])
@@ -31,6 +32,7 @@ def clip_to_range(
     feature_range: tuple[float, float] = (0.0, 1.0),
 ) -> pd.DataFrame:
     """Batasi kolom `columns` (yang sudah di-scale) ke `feature_range`."""
+    # Nilai di bawah batas menjadi 0, nilai di atas batas menjadi 1.
     out = scaled.copy()
     cols = list(columns)
     out[cols] = out[cols].clip(lower=feature_range[0], upper=feature_range[1])
@@ -39,6 +41,7 @@ def clip_to_range(
 
 def out_of_range_share(scaled: pd.DataFrame, columns: Sequence[str]) -> pd.Series:
     """Proporsi nilai per kolom yang jatuh di luar [0, 1] — diagnosis ekstrapolasi."""
+    # Tandai nilai di luar [0, 1], lalu rata-ratanya menjadi proporsi per kolom.
     values = scaled[list(columns)]
     return ((values < 0) | (values > 1)).mean().rename("di_luar_0_1")
 

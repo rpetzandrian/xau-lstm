@@ -36,6 +36,7 @@ class BaseOptimizer(ABC):
         int_params: Iterable[str] = (),
         log_params: Iterable[str] = (),
     ):
+        # Periksa setelan: ukuran populasi, jumlah iterasi, dan batas tiap hyperparameter.
         if population_size < 4:
             raise ValueError("population_size minimal 4 (DE butuh 3 vektor selain target)")
         if max_iter < 1:
@@ -44,6 +45,7 @@ class BaseOptimizer(ABC):
             if not lo < hi:
                 raise ValueError(f"Bound {key} tidak valid: {lo} >= {hi}")
 
+        # Simpan setelan pencarian.
         self.objective_fn = objective_fn
         self.bounds = dict(bounds)
         self.param_names = list(bounds)
@@ -52,19 +54,23 @@ class BaseOptimizer(ABC):
         self.seed = seed
         self.int_params = set(int_params)
         self.log_params = set(log_params)
+        # Skala log hanya bisa dipakai bila batas bawahnya lebih besar dari 0.
         for key in self.log_params:
             if bounds[key][0] <= 0:
                 raise ValueError(f"Bound log {key} harus > 0")
 
+        # Siapkan catatan pencarian dari kondisi kosong.
         self._reset()
 
     # --- ruang pencarian ------------------------------------------------
 
     @property
     def n_dims(self) -> int:
+        # Jumlah dimensi = jumlah hyperparameter yang dicari.
         return len(self.param_names)
 
     def _transformed_bounds(self, key: str) -> tuple[float, float]:
+        # Untuk learning rate, batasnya diubah ke log10 supaya pencarian merata di skala log.
         lo, hi = self.bounds[key]
         return (math.log10(lo), math.log10(hi)) if key in self.log_params else (lo, hi)
 
@@ -72,8 +78,10 @@ class BaseOptimizer(ABC):
         """Vektor [0, 1]^d -> dict hyperparameter siap pakai."""
         params: dict[str, Any] = {}
         for key, u in zip(self.param_names, np.clip(position, 0.0, 1.0), strict=True):
+            # Ubah posisi 0-1 menjadi nilai di antara batas bawah dan batas atas.
             lo, hi = self._transformed_bounds(key)
             value = lo + float(u) * (hi - lo)
+            # Kembalikan dari skala log, dan bulatkan bila harus bilangan bulat (units).
             if key in self.log_params:
                 value = 10**value
             if key in self.int_params:
@@ -84,6 +92,7 @@ class BaseOptimizer(ABC):
     # --- evaluasi & pencatatan ------------------------------------------
 
     def _reset(self) -> None:
+        # Kosongkan generator acak, riwayat, skor terbaik, dan cache skor.
         self.rng = np.random.default_rng(self.seed)
         self.history: list[dict[str, Any]] = []
         self.evaluations: list[dict[str, Any]] = []
@@ -93,21 +102,26 @@ class BaseOptimizer(ABC):
 
     def evaluate(self, position: np.ndarray, iteration: int) -> float:
         """Skor satu kandidat. Kandidat yang ter-decode identik tidak dilatih ulang."""
+        # Ubah posisi menjadi hyperparameter; nilainya dipakai sebagai kunci cache.
         params = self.decode(position)
         key = tuple(params[k] for k in self.param_names)
         cached = key in self._cache
+        # Latih hanya bila kombinasi ini belum pernah dinilai di pencarian yang sama.
         if not cached:
             self._cache[key] = float(self.objective_fn(params))
         score = self._cache[key]
 
+        # Catat semua evaluasi, termasuk yang diambil dari cache.
         self.evaluations.append(
             {"iteration": iteration, **params, "score": score, "cached": cached}
         )
+        # Perbarui kandidat terbaik bila skornya lebih kecil.
         if score < self.best_score:
             self.best_score, self.best_params = score, params
         return score
 
     def _record_iteration(self, iteration: int, scores: np.ndarray) -> None:
+        # Simpan skor terbaik dan rata-rata populasi untuk kurva konvergensi.
         self.history.append(
             {
                 "iteration": iteration,
@@ -127,12 +141,14 @@ class BaseOptimizer(ABC):
         )
 
     def _init_population(self) -> np.ndarray:
+        # Populasi awal diacak merata di ruang [0, 1].
         return self.rng.uniform(0.0, 1.0, size=(self.population_size, self.n_dims))
 
     # --- kontrak publik -------------------------------------------------
 
     def optimize(self) -> dict[str, Any]:
         """Jalankan pencarian dari awal; kembalikan dict hyperparameter terbaik."""
+        # Mulai dari kondisi bersih, jalankan algoritmanya, lalu kembalikan hasil terbaik.
         self._reset()
         self._run()
         assert self.best_params is not None

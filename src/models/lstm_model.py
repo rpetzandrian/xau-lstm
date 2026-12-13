@@ -16,6 +16,7 @@ logger = get_logger(__name__)
 
 def compute_device() -> str:
     """Nama GPU yang dipakai TensorFlow (mis. 'Tesla T4'), atau 'CPU'."""
+    # Cek apakah TensorFlow menemukan GPU; bila tidak, pelatihan memakai CPU.
     gpus = tf.config.list_physical_devices("GPU")
     if not gpus:
         return "CPU"
@@ -38,11 +39,13 @@ def build_lstm_model(
     learning_rate: float,
 ) -> keras.Model:
     """Bangun & compile LSTM satu lapis dengan loss MSE dan optimizer Adam."""
+    # Tolak hyperparameter yang tidak masuk akal.
     if units < 1:
         raise ValueError("units harus >= 1")
     if not 0.0 <= dropout < 1.0:
         raise ValueError("dropout harus di [0, 1)")
 
+    # Susun lapisan: input -> LSTM -> Dropout -> Dense (satu neuron per jam prediksi).
     model = keras.Sequential(
         [
             keras.Input(shape=input_shape),
@@ -52,6 +55,7 @@ def build_lstm_model(
         ],
         name="lstm",
     )
+    # Tentukan optimizer Adam, loss MSE, dan metrik RMSE.
     model.compile(
         optimizer=keras.optimizers.Adam(learning_rate=learning_rate),
         loss="mse",
@@ -75,9 +79,11 @@ def train_model(
 
     shuffle=True hanya mengacak urutan jendela antar batch, isi jendela tetap berurutan.
     """
+    # Hentikan bila val_loss tidak membaik selama `patience` epoch, lalu pakai bobot terbaik.
     early_stop = keras.callbacks.EarlyStopping(
         monitor="val_loss", patience=patience, restore_best_weights=True
     )
+    # Latih model; data validasi hanya dipakai untuk memantau, tidak ikut dipelajari.
     history = model.fit(
         X_train,
         y_train,
@@ -88,6 +94,7 @@ def train_model(
         callbacks=[early_stop],
         verbose=verbose,
     )
+    # Cari epoch dengan val_loss terkecil untuk dicatat di log.
     best = min(range(len(history.history["val_loss"])), key=history.history["val_loss"].__getitem__)
     logger.info(
         "Selesai %d epoch; terbaik epoch %d (val_loss=%.3e)",

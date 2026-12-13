@@ -28,14 +28,17 @@ class Table:
 
 
 def make_table(name: str, text: Text, source: str, frame: pd.DataFrame, **title_values) -> Table:
+    # Bungkus tabel dengan judul dan nomor subbab dari wording.yaml.
     return Table(name, text("judul", **title_values), text("subbab"), source, frame)
 
 
 def select(frame: pd.DataFrame, keys: Sequence[str], text: Text, percent: Sequence[str] = ()):
     """Pilih kolom `keys`, kalikan 100 kolom `percent`, lalu beri nama dari wording."""
+    # Ambil kolom yang diminta, lalu ubah proporsi menjadi persen.
     out = frame[list(keys)].copy()
     for col in percent:
         out[col] = out[col] * 100
+    # Ganti nama model dan nama kolom dengan teks dari wording.yaml.
     if "model" in out:
         out["model"] = out["model"].map(text.model)
     return out.set_axis(text.cols(keys), axis=1)
@@ -43,12 +46,14 @@ def select(frame: pd.DataFrame, keys: Sequence[str], text: Text, percent: Sequen
 
 def _keyed(rows: Sequence[tuple[str, object]], text: Text, label: str, value: str) -> pd.DataFrame:
     """Tabel dua kolom 'keterangan - nilai' dengan label baris dari wording."""
+    # Tiap baris = (kunci label, nilai); labelnya diambil dari wording.yaml.
     return pd.DataFrame(
         {text.col(label): [text.row(k) for k, _ in rows], text.col(value): [v for _, v in rows]}
     )
 
 
 def _named(rows: Sequence[Mapping], text: Text) -> pd.DataFrame:
+    # Ubah daftar baris menjadi tabel, lalu ganti nama kolomnya.
     frame = pd.DataFrame(rows)
     return frame.set_axis(text.cols(frame.columns), axis=1)
 
@@ -71,6 +76,7 @@ def dataset_summary(
     content = text.entries["isi"]
 
     def row(key: str, code: str, start, end, count: int) -> dict:
+        # Satu baris ringkasan: teks dari wording.yaml, angka dari data.
         info = content[key]
         return {
             "data": info["data"],
@@ -82,6 +88,7 @@ def dataset_summary(
             "satuan": info["satuan"].format(rilis=n_releases),
         }
 
+    # Baris harga, lalu tiap seri makro, lalu riwayat rilis CPI.
     rows = [row("harga", ticker, price.index.min(), price.index.max(), len(price))]
     for code, column in series.items():
         s = macro[column].dropna()
@@ -92,6 +99,7 @@ def dataset_summary(
 
 
 def missing_value_table(stats: Mapping[str, int], text: Text) -> pd.DataFrame:
+    # Susun angka hasil cleaning sesuai urutan baris tabel.
     rows = [
         ("bar_awal", stats["bar_awal"]),
         ("slot_buka_diharapkan", stats["slot_buka_diharapkan"]),
@@ -107,6 +115,7 @@ def missing_value_table(stats: Mapping[str, int], text: Text) -> pd.DataFrame:
 
 
 def filled_gaps_table(gaps: pd.DataFrame, market_tz: str, text: Text) -> pd.DataFrame:
+    # Tampilkan waktu mulai lubang dalam UTC dan waktu New York, beserta nama harinya.
     start = pd.DatetimeIndex(gaps["mulai"])
     local = start.tz_convert(market_tz)
     days = text.common_text("hari")
@@ -124,6 +133,7 @@ def filled_gaps_table(gaps: pd.DataFrame, market_tz: str, text: Text) -> pd.Data
 
 def split_table(parts: Mapping[str, pd.DataFrame], text: Text) -> pd.DataFrame:
     """parts berkunci latih / validasi / uji."""
+    # Untuk tiap periode: jumlah bar, rentang tanggal, dan perubahan harga awal ke akhir.
     periods = text.common_text("periode")
     rows = []
     for key, part in parts.items():
@@ -149,6 +159,7 @@ def out_of_range_table(
     text: Text,
 ) -> pd.DataFrame:
     """Proporsi nilai di luar [0, 1] setelah MinMax (fit di latih); shares berkunci validasi/uji."""
+    # Satu baris per fitur, dengan proporsi nilai yang keluar dari [0, 1].
     yes, no = text.common_text("ya"), text.common_text("tidak")
     rows = [
         {
@@ -168,6 +179,7 @@ def fib_correlation(
 ) -> pd.DataFrame:
     """Korelasi antar fitur Fibonacci; signed=True memakai rumus bertanda (teks awal)."""
     labels = [f"{r:g}".replace(".", ",") for r in ratios]
+    # Versi bertanda: jarak Close ke level tanpa nilai mutlak, dihitung ulang dari swing.
     if signed:
         high, low = features["swing_high"], features["swing_low"]
         frame = pd.DataFrame(
@@ -177,7 +189,9 @@ def fib_correlation(
             }
         )
     else:
+        # Versi yang dipakai model: ambil langsung kolom proximity.
         frame = features[[fib_column_name(r) for r in ratios]].set_axis(labels, axis=1)
+    # Hitung korelasi antar rasio.
     return frame.corr().rename_axis(text.col("rasio")).reset_index()
 
 
@@ -185,6 +199,7 @@ def sequence_dims(
     data: Mapping[str, np.ndarray], parts: Mapping[str, pd.DataFrame], strides, text: Text
 ) -> pd.DataFrame:
     """parts berkunci latih / validasi / uji, sesuai urutan train / val / test."""
+    # Baca ukuran X dan y tiap bagian data langsung dari dataset.
     periods = text.common_text("periode")
     rows = []
     for key, (period, part) in zip(("train", "val", "test"), parts.items(), strict=True):
@@ -209,10 +224,12 @@ def sequence_dims(
 
 
 def _spread(pred: np.ndarray) -> float:
+    # Standar deviasi prediksi: makin kecil, makin seragam prediksinya.
     return float(np.std(pred))
 
 
 def _corr(pred: np.ndarray, actual: np.ndarray) -> float:
+    # Korelasi Pearson antara prediksi dan aktual dari semua jam.
     return float(np.corrcoef(np.ravel(pred), np.ravel(actual))[0, 1])
 
 
@@ -224,6 +241,7 @@ def baseline_table(
     pred_val: np.ndarray,
     text: Text,
 ) -> pd.DataFrame:
+    # Hyperparameter dan setelan pelatihan, lalu hasilnya di data validasi.
     rows = [
         ("units", hyperparams["units"]),
         ("dropout", hyperparams["dropout"]),
@@ -244,6 +262,7 @@ def baseline_table(
 
 
 def horizon_rmse_return(y_true: np.ndarray, y_pred: np.ndarray, text: Text) -> pd.DataFrame:
+    # RMSE tiap jam prediksi, dalam persen.
     rmse = np.sqrt(((np.asarray(y_pred) - np.asarray(y_true)) ** 2).mean(axis=0)) * 100
     return pd.DataFrame({text.col("horizon"): np.arange(1, len(rmse) + 1), text.col("rmse"): rmse})
 
@@ -251,6 +270,7 @@ def horizon_rmse_return(y_true: np.ndarray, y_pred: np.ndarray, text: Text) -> p
 def horizon_rmse_price(
     actual: np.ndarray, prices: Mapping[str, np.ndarray], text: Text
 ) -> pd.DataFrame:
+    # RMSE (USD) tiap model per jam, lalu tambahkan kolom nomor jamnya.
     frame = pd.DataFrame({text.model(n): rmse_per_horizon(actual, p) for n, p in prices.items()})
     frame.insert(0, text.col("horizon"), np.arange(1, len(frame) + 1))
     return frame
@@ -264,7 +284,9 @@ def prediction_behavior(
     text: Text,
 ) -> pd.DataFrame:
     """Sebaran, korelasi, dan kecenderungan arah tiap model (validasi vs uji)."""
+    # Kelompokkan jendela uji menurut arah aktualnya di t+24.
     up, down = y_test[:, -1] > 0, y_test[:, -1] < 0
+    # Daftar ukuran; tiap fungsi menerima (prediksi validasi, prediksi uji).
     measures = {
         "spread_val": lambda pv, pt: _spread(pv),
         "spread_test": lambda pv, pt: _spread(pt),
@@ -275,6 +297,7 @@ def prediction_behavior(
         "correct_down": lambda pv, pt: (pt[down, -1] < 0).mean() * 100,
         "pos_actual_test": lambda pv, pt: up.mean() * 100,
     }
+    # Hitung semua ukuran untuk tiap model, satu kolom per model.
     frame = pd.DataFrame(
         {
             text.model(name): [f(preds_val[name], preds_test[name]) for f in measures.values()]
@@ -286,14 +309,17 @@ def prediction_behavior(
 
 
 def optimization_table(rows: Sequence[Mapping], text: Text) -> pd.DataFrame:
+    # Susun hasil PSO dan DE, lalu ganti nama algoritma dan kolomnya.
     frame = pd.DataFrame(rows)
     frame["algoritma"] = frame["algoritma"].map(text.model)
     return frame.set_axis(text.cols(frame.columns), axis=1)
 
 
 def winrate_table(trading: pd.DataFrame, text: Text) -> pd.DataFrame:
+    # Satu baris per model dan rasio RR.
     rows = []
     for t in trading.itertuples(index=False):
+        # Titik impas = WinRate minimum supaya tidak rugi, 1 / (1 + RR).
         breakeven = 1 / (1 + t.rr_ratio)
         rows.append(
             {
@@ -316,14 +342,17 @@ def signal_composition(trades: Mapping[str, pd.DataFrame], text: Text) -> pd.Dat
     """Buy/sell, WinRate per sisi, trade ambigu, dan median jarak SL (satu skenario RR)."""
     rows = []
     for name, t in trades.items():
+        # Hitung sisi beli dan jual secara terpisah.
         row = {"model": text.model(name)}
         for side, key in ((1, "buy"), (-1, "sell")):
+            # WinRate tiap sisi hanya dari transaksi yang selesai (menang/kalah).
             part = t[t["direction"] == side]
             resolved = part[part["outcome"].isin(["win", "loss"])]
             row[key] = len(part)
             row[f"winrate_{key}"] = (
                 (resolved["outcome"] == "win").mean() * 100 if len(resolved) else np.nan
             )
+        # Trade ambigu dan median jarak stop loss dihitung dari semua transaksi model ini.
         row["ambiguous"] = int(t["ambiguous"].eq(True).sum())
         row["median_sl"] = float(t["risk"].median())
         rows.append(row)
@@ -333,8 +362,10 @@ def signal_composition(trades: Mapping[str, pd.DataFrame], text: Text) -> pd.Dat
 def ablation_behavior(
     y_test: Mapping[str, np.ndarray], preds: Mapping[str, np.ndarray], text: Text
 ) -> pd.DataFrame:
+    # Untuk tiap kombinasi fitur: sebaran prediksi dan kecenderungan menebak naik.
     rows = []
     for code, pred in preds.items():
+        # Jendela yang harganya benar-benar turun di t+24.
         down = y_test[code][:, -1] < 0
         rows.append(
             {
@@ -353,8 +384,10 @@ def ablation_behavior(
 
 
 def _fmt(value, column: str = "") -> str:
+    # Teks dan nilai kosong ditulis apa adanya.
     if isinstance(value, (bool, np.bool_)) or value is None:
         return str(value)
+    # Bilangan bulat: titik sebagai pemisah ribuan.
     if isinstance(value, (int, np.integer)):
         return f"{value:,}".replace(",", ".")
     if isinstance(value, (float, np.floating)):
@@ -362,6 +395,7 @@ def _fmt(value, column: str = "") -> str:
             return "–"
         if value == 0:
             return "0"
+        # Desimal: jumlah angka di belakang koma mengikuti satuan di nama kolom.
         if column.endswith(("(%)", "(poin)")):
             decimals = 2
         elif column.endswith("(R)"):
@@ -370,12 +404,14 @@ def _fmt(value, column: str = "") -> str:
             return f"{int(value):,}".replace(",", ".")
         else:
             decimals = 6 if abs(value) < 0.1 else 4 if abs(value) < 1 else 2
+        # Tukar format Inggris (1,234.5) ke format Indonesia (1.234,5).
         text = f"{value:,.{decimals}f}"
         return text.replace(",", "\0").replace(".", ",").replace("\0", ".").replace("-", "−")
     return str(value)
 
 
 def to_markdown(frame: pd.DataFrame) -> str:
+    # Susun baris judul, garis pemisah, lalu isi tabel dalam format Markdown.
     header = "| " + " | ".join(map(str, frame.columns)) + " |"
     rule = "| " + " | ".join("---" for _ in frame.columns) + " |"
     body = [
@@ -394,18 +430,21 @@ def write_tables(tables: Sequence[Table], out_dir: Path | str, text: Text) -> li
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.csv"):  # tabel yang namanya berubah/hilang tidak tertinggal
         old.unlink()
+    # Tulis satu file CSV per tabel.
     paths = []
     for t in tables:
         path = out_dir / f"{t.name}.csv"
         t.frame.to_csv(path, index=False)
         paths.append(path)
 
+    # Tulis semua tabel ke satu file Markdown berformat Indonesia.
     sections = [f"# {text('judul_semua')}", "", text("keterangan_semua"), ""]
     for t in tables:
         info = text("baris_sumber", subbab=t.section, file=f"{t.name}.csv", sumber=t.source)
         sections += [f"## {t.title}", "", info, "", to_markdown(t.frame), ""]
     (out_dir / "semua_tabel.md").write_text("\n".join(sections))
 
+    # Tulis README.md sebagai daftar isi folder tabel.
     columns = text.entries["kolom_indeks"]
     index = [f"# {text('judul_indeks')}", "", "| " + " | ".join(columns) + " |"]
     index.append("| " + " | ".join("---" for _ in columns) + " |")

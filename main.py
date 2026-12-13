@@ -42,6 +42,7 @@ def fetch_price() -> None:
     """Tambah bar OHLCV baru ke data/raw (riwayat lama tidak pernah ditimpa)."""
     from src.data_collection import update_price_data
 
+    # Unduh bar baru sejak bar terakhir yang tersimpan, lalu gabungkan ke file mentah.
     _, stats = update_price_data(
         path=config.PRICE_RAW_CSV,
         ticker=config.TICKER,
@@ -66,17 +67,20 @@ def fetch_macro() -> None:
         save_release_history,
     )
 
+    # Tanpa API key, data makro lama tetap dipakai.
     if not config.FRED_API_KEY:
         print("    FRED_API_KEY kosong di .env — data makro dilewati.")
         return
 
     client = make_client(config.FRED_API_KEY)
 
+    # Unduh indeks dolar, FFR, dan CPI, lalu simpan apa adanya.
     df = fetch_macro_series(config.FRED_SERIES, config.MACRO_START_DATE, client)
     save_macro_data(df, config.MACRO_RAW_CSV)
 
     print(f"    {len(df)} tanggal -> {config.MACRO_RAW_CSV.relative_to(config.ROOT_DIR)}")
 
+    # Unduh riwayat rilis CPI untuk mengetahui tanggal dan nilai rilis pertamanya.
     vintages = fetch_release_history(config.CPI_SERIES_ID, config.MACRO_START_DATE, client)
     save_release_history(vintages, config.CPI_VINTAGES_CSV)
     print(
@@ -100,6 +104,7 @@ def clean_price() -> pd.DataFrame:
     from src.data_collection import load_price_data
     from src.preprocessing import clean_price_data, list_filled_gaps
 
+    # Baca harga mentah, lalu bersihkan sesuai jadwal pasar COMEX.
     raw = load_price_data(config.PRICE_RAW_CSV)
     df, stats = clean_price_data(
         raw,
@@ -110,9 +115,11 @@ def clean_price() -> pd.DataFrame:
         max_gap_bars=config.MAX_FFILL_BARS,
     )
 
+    # Simpan harga bersih.
     config.PRICE_CLEAN_CSV.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(config.PRICE_CLEAN_CSV)
 
+    # Tampilkan ringkasan pembersihan dan daftar lubang yang diisi.
     print(
         f"    {stats['bar_awal']} -> {stats['bar_akhir']} bar | "
         f"{stats['bar_digeser']} bar :30 digeser ke grid | "
@@ -145,16 +152,19 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         naive_forecast,
     )
 
+    # Data makro harus sudah diunduh.
     for path in (config.MACRO_RAW_CSV, config.CPI_VINTAGES_CSV):
         if not path.exists():
             raise FileNotFoundError(f"{path} belum ada — jalankan dulu --stage fetch_data.")
 
+    # Indikator teknikal (EMA, RSI) dan fitur harga relatif.
     out = df.copy()
     ema = compute_ema(out["close"], config.EMA_PERIOD)
     rsi = compute_rsi(out["close"], config.RSI_PERIOD)
     out[ema.name] = ema
     out[rsi.name] = rsi
     out = out.join(compute_relative_price_features(out, ema))
+    # Fitur Fibonacci dari swing 115 bar terakhir.
     out = add_fib_proximity_features(out, config.FIB_WINDOW_HOURS, config.FIB_RATIOS)
 
     # Level DXY/FFR tetap disimpan sebagai referensi; yang masuk model versi perubahannya.
@@ -163,11 +173,13 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         dxy_ret_1d=daily_pct_change(levels["dxy"]),
         ffr_change_30d=daily_level_change(levels["fed_funds"], config.FFR_CHANGE_DAYS),
     )
+    # CPI surprise = perubahan CPI aktual dikurangi rata-rata tiga rilis sebelumnya.
     cpi = first_release_changes(
         load_release_history(config.CPI_VINTAGES_CSV), config.MACRO_START_DATE
     )
     forecast = naive_forecast(cpi["mom"], config.CPI_SURPRISE_WINDOW)
     cpi_surprise = compute_macro_surprise(cpi["mom"], forecast).rename("cpi_surprise")
+    # Pasangkan nilai makro ke tiap bar sesuai waktu tersedianya.
     macro = align_macro_to_price(
         out.index,
         daily,
@@ -188,6 +200,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     if holes:
         raise ValueError(f"{holes} baris masih punya NaN setelah warm-up — cek penyelarasan.")
 
+    # Simpan semua fitur, lalu tampilkan ringkasannya.
     config.FEATURES_CSV.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(config.FEATURES_CSV)
 
@@ -224,11 +237,13 @@ def build_dataset(
         time_series_split,
     )
 
+    # Pakai setelan config.py kecuali diganti oleh ablasi atau pencarian window.
     columns = list(config.FEATURE_COLUMNS if feature_columns is None else feature_columns)
     clip_columns = [c for c in config.CLIP_COLUMNS if c in columns]
     path = config.DATASET_NPZ if path is None else path
     seq_len = config.SEQUENCE_LENGTH if seq_len is None else seq_len
 
+    # Bagi data 60/20/20 berurutan waktu.
     splits = dict(
         zip(
             ("train", "val", "test"),
@@ -236,13 +251,16 @@ def build_dataset(
             strict=True,
         )
     )
+    # Min dan max dihitung dari data latih saja.
     scaler = fit_scaler(splits["train"], columns, config.FEATURE_RANGE)
 
+    # Latih & validasi: jendela digeser 1 jam. Uji: digeser 24 jam supaya tidak tumpang tindih.
     strides = {
         "train": config.TRAIN_STRIDE_HOURS,
         "val": config.TRAIN_STRIDE_HOURS,
         "test": config.EVAL_STRIDE_HOURS,
     }
+    # Nama fitur dan parameter scaler ikut disimpan bersama dataset.
     arrays: dict[str, np.ndarray] = {
         "feature_columns": np.asarray(columns),
         "clip_columns": np.asarray(clip_columns, dtype=str),
@@ -250,9 +268,11 @@ def build_dataset(
     arrays.update(scaler_params(scaler))
 
     for name, part in splits.items():
+        # Normalisasi dengan min/max data latih.
         scaled = apply_scaler(scaler, part)
         # Diagnosis dihitung SEBELUM clip, supaya terlihat seberapa jauh val/test melenceng.
         outside = out_of_range_share(scaled, columns)
+        # Batasi fitur makro ke [0, 1], lalu bentuk jendela input dan targetnya.
         scaled = clip_to_range(scaled, clip_columns, config.FEATURE_RANGE)
         seq = build_sequences(
             scaled,
@@ -265,6 +285,7 @@ def build_dataset(
         )
         arrays.update({f"{key}_{name}": value for key, value in seq.items()})
 
+        # Tampilkan ukuran data dan fitur yang keluar dari rentang data latih.
         print(
             f"    {name:<5} {len(part):>5} bar | {part.index[0].date()} .. {part.index[-1].date()}"
             f" | stride {strides[name]:>2} -> X {seq['X'].shape}, y {seq['y'].shape}"
@@ -278,6 +299,7 @@ def build_dataset(
                 )
                 print(f"          di luar [0,1] sebelum clip: {detail}")
 
+    # Simpan semuanya ke satu file .npz.
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **arrays)
     print(f"    -> {path.relative_to(config.ROOT_DIR)}")
@@ -306,16 +328,19 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
     from src.models.lstm_model import build_lstm_model, compute_device, set_seed, train_model
     from src.utils.run_store import append_run_log, new_run_dir, save_json
 
+    # Muat dataset; hash-nya dicatat supaya ketahuan model dilatih dari data yang mana.
     dataset_path = config.DATASET_NPZ if dataset_path is None else dataset_path
     if not dataset_path.exists():
         raise FileNotFoundError(f"{dataset_path} belum ada — jalankan --stage build_features.")
     data = np.load(dataset_path)
     dataset_hash = hashlib.sha256(dataset_path.read_bytes()).hexdigest()[:12]
 
+    # Tetapkan seed dan siapkan folder run baru.
     set_seed(config.RANDOM_SEED)
     run_dir = new_run_dir(config.RUNS_DIR, run_name)
     print(f"    run: {run_dir.relative_to(config.ROOT_DIR)} | {hyperparams}")
 
+    # Bangun model, lalu latih dengan early stopping.
     model = build_lstm_model(
         input_shape=data["X_train"].shape[1:],
         output_length=data["y_train"].shape[1],
@@ -332,6 +357,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         patience=config.EARLY_STOPPING_PATIENCE,
     )
 
+    # Prediksi data validasi dan uji, lalu ubah return menjadi harga USD.
     y_pred_val = model.predict(data["X_val"], verbose=0)
     y_pred_test = model.predict(data["X_test"], verbose=0)
     anchors = data["anchor_prices_test"]
@@ -339,6 +365,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
     predicted = returns_to_price(anchors, y_pred_test)
     naive = returns_to_price(anchors, naive_baseline_predict(*data["y_test"].shape))
 
+    # Hitung metrik model dan model naif sebagai pembanding.
     test_model, per_window = evaluate_rolling_windows(actual, predicted)
     test_naive, _ = evaluate_rolling_windows(actual, naive)
     val_losses = history.history["val_loss"]
@@ -351,6 +378,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         "best_epoch": int(np.argmin(val_losses)) + 1,
     }
 
+    # Simpan model, riwayat loss, metrik per jendela, dan prediksinya.
     model.save(run_dir / "model.keras")
     pd.DataFrame(history.history).rename_axis("epoch").to_csv(run_dir / "history.csv")
     per_window.assign(anchor_time=data["anchor_times_test"]).to_csv(
@@ -366,6 +394,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         target_times_test=data["target_times_test"],
     )
     save_json(metrics, run_dir / "metrics.json")
+    # Catat semua setelan run supaya bisa diulang.
     save_json(
         {
             "run_name": run_name,
@@ -385,6 +414,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         },
         run_dir / "config.json",
     )
+    # Tambahkan ringkasan run ini ke runs.csv.
     append_run_log(
         {
             "run_dir": str(run_dir.relative_to(config.ROOT_DIR)),
@@ -402,6 +432,7 @@ def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> d
         config.RUNS_LOG,
     )
 
+    # Tampilkan hasil di terminal.
     print(
         f"    epoch {metrics['best_epoch']}/{metrics['epochs_run']} terbaik | "
         f"val return RMSE {metrics['val_return_rmse']:.5f} "
@@ -421,6 +452,7 @@ def stage_optimize_pso() -> None:
     """Bab 3.6.1 — cari hyperparameter terbaik dengan PSO, lalu latih LSTM-PSO final."""
     from src.optimization import PSOOptimizer
 
+    # Parameter PSO diambil dari hasil tuning di config.py.
     run_optimization(
         PSOOptimizer,
         inertia=config.PSO_INERTIA,
@@ -434,6 +466,7 @@ def stage_optimize_de() -> None:
     """Bab 3.6.2 — cari hyperparameter terbaik dengan DE, lalu latih LSTM-DE final."""
     from src.optimization import DEOptimizer
 
+    # Parameter DE diambil dari hasil tuning di config.py.
     run_optimization(DEOptimizer, mutation=config.DE_MUTATION, crossover=config.DE_CROSSOVER)
 
 
@@ -460,6 +493,7 @@ def run_optimization(
     from src.optimization.objective import cached_objective, make_lstm_objective
     from src.utils.run_store import new_run_dir, save_json
 
+    # Muat dataset dan tentukan anggaran pencarian.
     if not config.DATASET_NPZ.exists():
         raise FileNotFoundError(
             f"{config.DATASET_NPZ} belum ada — jalankan --stage build_features."
@@ -477,6 +511,7 @@ def run_optimization(
         + ("" if device == "CPU" else "_" + "".join(c for c in device if c.isalnum()))
     )
 
+    # Siapkan fungsi fitness (RMSE return validasi), dibungkus cache skor.
     objective = make_lstm_objective(
         data["X_train"][::train_stride],
         data["y_train"][::train_stride],
@@ -490,6 +525,7 @@ def run_optimization(
     objective, cache_stats = cached_objective(
         objective, config.OPT_CACHE_DIR, optimizer_cls.name, tag
     )
+    # Siapkan optimizer dengan ruang pencarian yang sama untuk PSO dan DE.
     optimizer = optimizer_cls(
         objective,
         config.HYPERPARAM_BOUNDS,
@@ -501,6 +537,7 @@ def run_optimization(
         **algorithm_params,
     )
     name = optimizer.name
+    # Total evaluasi = populasi x (1 inisialisasi + jumlah iterasi).
     budget = population_size * (max_iter + 1)
     print(
         f"    {name.upper()}: populasi {population_size} x {max_iter} iterasi "
@@ -508,8 +545,10 @@ def run_optimization(
         + (f", jendela latih 1/{train_stride}" if train_stride > 1 else "")
     )
 
+    # Jalankan pencarian.
     best = optimizer.optimize()
 
+    # Simpan riwayat konvergensi, semua evaluasi, dan hyperparameter terbaik.
     run_name = run_name or f"lstm_{name}"
     search_name = f"{name}_search" if run_name == f"lstm_{name}" else f"{run_name}_search"
     search_dir = new_run_dir(config.RUNS_DIR, search_name)
@@ -542,9 +581,11 @@ def run_optimization(
         f"{cache_stats['cached']} dari cache"
     )
     print(f"    -> {search_dir.relative_to(config.ROOT_DIR)}")
+    # Tahap penyaringan cukup sampai skor pencarian, tanpa melatih model final.
     if not train_final:
         return {"optimizer": optimizer, "search_dir": search_dir, **cache_stats}
 
+    # Latih ulang model final dengan hyperparameter terbaik dan epoch penuh.
     print(f"    melatih {run_name} final dengan hyperparameter terbaik:")
     final = train_and_evaluate(run_name, best)
     return {**final, "optimizer": optimizer, "search_dir": search_dir, **cache_stats}
@@ -581,6 +622,7 @@ def stage_confirm_de(rank: int | None = None) -> None:
 
 
 def _param_label(params: dict) -> str:
+    # Label singkat satu kombinasi, mis. "inertia 0.9 · cognitive 1".
     return " · ".join(f"{k} {v:g}" for k, v in params.items())
 
 
@@ -588,6 +630,7 @@ def screen_algorithm(optimizer_cls, grid: list[dict], **fixed_params) -> pd.Data
     """Semua kombinasi dengan anggaran kecil & jendela latih dijarangkan; urut dari skornya."""
     from src.utils.run_store import new_run_dir
 
+    # Jalankan pencarian kecil untuk tiap kombinasi parameter.
     name = optimizer_cls.name
     rows, histories = [], []
     for i, params in enumerate(grid, start=1):
@@ -603,6 +646,7 @@ def screen_algorithm(optimizer_cls, grid: list[dict], **fixed_params) -> pd.Data
             **params,
             **fixed_params,
         )
+        # Catat hyperparameter terbaik dan skor kombinasi ini.
         optimizer = result["optimizer"]
         history = pd.DataFrame(optimizer.history)
         rows.append(
@@ -622,11 +666,13 @@ def screen_algorithm(optimizer_cls, grid: list[dict], **fixed_params) -> pd.Data
         )
         histories.append(history.assign(kombinasi=i, label=label))
 
+    # Urutkan dari skor terkecil dan beri peringkat, lalu simpan.
     summary = pd.DataFrame(rows).sort_values("screen_score", ignore_index=True)
     summary.insert(0, "peringkat", range(1, len(summary) + 1))
     out_dir = new_run_dir(config.RESULTS_DIR / "tuning", f"{name}_penyaringan")
     summary.to_csv(out_dir / "summary.csv", index=False)
     pd.concat(histories, ignore_index=True).to_csv(out_dir / "histories.csv", index=False)
+    # Tampilkan hasilnya dan perintah untuk lanjut ke tahap konfirmasi.
     print(f"    Hasil penyaringan {name.upper()} (urut dari skor pencarian):")
     print(
         summary.drop(columns=["label", "search_dir"]).to_string(
@@ -650,6 +696,7 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
     from src.evaluation.metrics import directional_accuracy
     from src.utils.run_store import latest_run_dir, save_json
 
+    # Ambil kombinasi parameter sesuai peringkat di hasil penyaringan terakhir.
     name = optimizer_cls.name
     if rank is None or not 1 <= rank <= config.CONFIRM_TOP:
         raise SystemExit(f"Tentukan peringkat 1–{config.CONFIRM_TOP}: make confirm-{name} RANK=1")
@@ -661,9 +708,11 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
     i, label = int(screened["kombinasi"]), screened["label"]
     print(f"    ===== konfirmasi {name.upper()} peringkat {rank} (kombinasi {i}): {label}")
 
+    # Jalankan pencarian penuh dan latih model finalnya.
     result = run_optimization(
         optimizer_cls, run_name=f"confirm_{name}_{i}", **params, **fixed_params
     )
+    # Jalankan simulasi trading untuk model final ini.
     optimizer = result["optimizer"]
     history = pd.DataFrame(optimizer.history)
     data = np.load(config.DATASET_NPZ)
@@ -672,6 +721,7 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
     predictions = np.load(result["run_dir"] / "predictions.npz")
     trading = simulate_trading({label: predictions["y_pred_test"]}, data, features, bars)
 
+    # Rangkum hasil kombinasi ini dalam satu baris.
     row = {
         "kombinasi": i,
         "peringkat_penyaringan": rank,
@@ -690,6 +740,7 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
         **{f"test_{k}": result["test"][k] for k in ("MAE", "RMSE", "MAPE", "R2")},
         "test_da_t24": directional_accuracy(data["y_test"], predictions["y_pred_test"], -1),
     }
+    # Tambahkan WinRate dan EV untuk tiap rasio RR.
     for t in trading.itertuples(index=False):
         row[f"win_rate_rr{t.rr_ratio:g}"] = t.win_rate
         row[f"ev_rr{t.rr_ratio:g}"] = t.expected_value_r
@@ -711,6 +762,7 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
             [pd.read_csv(p) for p in sorted(out_dir.glob("history_*.csv"))], ignore_index=True
         ).to_csv(out_dir / "histories.csv", index=False)
 
+    # Pemenang sementara = RMSE validasi model final paling kecil.
     best = summary.loc[summary["val_return_rmse"].idxmin()]
     print(f"    Konfirmasi {name.upper()} sejauh ini (dipilih dari RMSE validasi model final):")
     print(
@@ -719,6 +771,7 @@ def confirm_algorithm(optimizer_cls, grid: list[dict], rank: int | None, **fixed
         )
     )
     print(f"    terbaik sementara: kombinasi {int(best['kombinasi'])} ({best['label']})")
+    # Ingatkan peringkat yang belum dikonfirmasi.
     left = sorted(set(range(1, config.CONFIRM_TOP + 1)) - set(summary["peringkat_penyaringan"]))
     if left:
         print("    belum dikonfirmasi: " + ", ".join(f"RANK={r}" for r in left))
@@ -740,10 +793,12 @@ def stage_evaluate() -> None:
     from src.utils.run_store import latest_run_dir, new_run_dir, save_json
     from src.utils.wording import Wording
 
+    # Muat data uji dan ubah target return menjadi harga aktual.
     data = np.load(config.DATASET_NPZ)
     anchors, y_test = data["anchor_prices_test"], data["y_test"]
     actual = returns_to_price(anchors, y_test)
 
+    # Ambil prediksi dari run terbaru tiap model resmi.
     predictions, sources = {}, {}
     for label, run_name in config.EVAL_MODELS.items():
         run = latest_run_dir(config.RUNS_DIR, run_name, seed=config.RANDOM_SEED)
@@ -751,6 +806,7 @@ def stage_evaluate() -> None:
             print(f"    {label}: belum ada run seed {config.RANDOM_SEED} di {run_name}/ — dilewati")
             continue
         saved = np.load(run / "predictions.npz")
+        # Pastikan model dilatih dari dataset yang sama.
         if not np.array_equal(saved["anchor_times_test"], data["anchor_times_test"]):
             raise ValueError(
                 f"{run} dilatih dari dataset.npz yang berbeda — latih ulang model ini."
@@ -760,10 +816,12 @@ def stage_evaluate() -> None:
     if not predictions:
         raise FileNotFoundError("Belum ada model terlatih — jalankan make baseline / pso / de.")
 
+    # Buat folder hasil dan catat run yang dinilai.
     out_dir = new_run_dir(config.RESULTS_DIR, "evaluation")
     save_json(sources, out_dir / "sources.json")
 
     # --- Bab 3.8: metrik akurasi -------------------------------------------
+    # Bandingkan semua model, ditambah model naif.
     naive = naive_baseline_predict(*y_test.shape)
     with_naive = {"Naif": naive, **predictions}
     table = compare_models(
@@ -775,6 +833,7 @@ def stage_evaluate() -> None:
     print(f"    Metrik data uji ({len(anchors)} jendela 24 jam):")
     print(table.to_string(float_format=lambda v: f"{v:,.4f}", na_rep="-"))
 
+    # Simpan metrik tiap jendela untuk semua model.
     per_window = [
         evaluate_rolling_windows(actual, returns_to_price(anchors, pred))[1].assign(
             model=name, anchor_time=data["anchor_times_test"]
@@ -783,6 +842,7 @@ def stage_evaluate() -> None:
     ]
     pd.concat(per_window).to_csv(out_dir / "per_window.csv", index=False)
 
+    # Sambung semua jendela uji menjadi satu garis waktu, lalu gambar grafiknya.
     timeline = stitch_windows_to_timeline(
         data["target_times_test"],
         actual,
@@ -794,6 +854,7 @@ def stage_evaluate() -> None:
         timeline, out_dir / "actual_vs_predicted.png", wording.figure("04_aktual_vs_prediksi")
     )
 
+    # Gambar kurva konvergensi PSO dan DE bila hasil pencariannya ada.
     histories = {}
     for label, search in (("PSO", "pso_search"), ("DE", "de_search")):
         run = latest_run_dir(config.RUNS_DIR, search)
@@ -836,6 +897,7 @@ def simulate_trading(predictions: dict, data, features, bars, out_dir=None) -> p
     """Simulasi trading tiap model untuk semua RR; trades per model disimpan bila out_dir ada."""
     from src.evaluation.trading_simulation import build_signals, simulate_trades, summarize_trades
 
+    # Ulangi untuk tiap model: bentuk sinyal, lalu jalankan di semua rasio RR.
     summaries = []
     for name, pred in predictions.items():
         signals = build_signals(
@@ -845,6 +907,7 @@ def simulate_trading(predictions: dict, data, features, bars, out_dir=None) -> p
             features[["swing_high", "swing_low"]],
             threshold=config.SIGNAL_THRESHOLD,
         )
+        # Tiap rasio RR disimulasikan dengan sinyal yang sama.
         for rr in config.RR_RATIOS:
             trades = simulate_trades(signals, bars, config.FIB_RATIOS, rr)
             if out_dir is not None:
@@ -871,12 +934,14 @@ def stage_segment() -> None:
     from src.features import returns_to_price
     from src.utils.run_store import new_run_dir, save_json
 
+    # Muat model resmi dan bagi jendela uji menurut kondisi pasar aktual.
     data = np.load(config.DATASET_NPZ)
     runs = _official_runs(data)
     anchors, y_test = data["anchor_prices_test"], data["y_test"]
     actual = returns_to_price(anchors, y_test)
     masks, threshold = segment_masks(y_test, anchors)
 
+    # Hitung metrik per segmen dan bias prediksi untuk tiap model.
     segments, bias = [], []
     for label, (_, run, _) in runs.items():
         saved = np.load(run / "predictions.npz")
@@ -894,10 +959,12 @@ def stage_segment() -> None:
                     **prediction_bias(data[f"y_{split}"], saved[f"y_pred_{split}"]),
                 }
             )
+    # Gabungkan hasilnya, lalu hitung komposisi arah tiap periode data.
     segments = pd.concat(segments, ignore_index=True)
     bias = pd.DataFrame(bias)
     drift = split_drift({s: data[f"y_{s}"] for s in ("train", "val", "test")})
 
+    # Simpan semua tabel dan run yang dipakai.
     out_dir = new_run_dir(config.RESULTS_DIR, "segment")
     segments.to_csv(out_dir / "segments.csv", index=False)
     drift.to_csv(out_dir / "drift.csv", index=False)
@@ -912,6 +979,7 @@ def stage_segment() -> None:
         out_dir / "sources.json",
     )
 
+    # Tampilkan MAE dan ketepatan arah, segmen sebagai baris dan model sebagai kolom.
     fmt = {"float_format": lambda v: f"{v:.2f}"}
     order = list(dict.fromkeys(segments["segmen"]))
     for metric in ("MAE", "arah_pct"):
@@ -933,12 +1001,14 @@ def stage_ablation() -> None:
     from src.evaluation.metrics import directional_accuracy
     from src.utils.run_store import new_run_dir
 
+    # Fitur harus sudah dibuat.
     if not config.FEATURES_CSV.exists():
         raise FileNotFoundError(
             f"{config.FEATURES_CSV} belum ada — jalankan --stage build_features."
         )
     features = pd.read_csv(config.FEATURES_CSV, index_col="datetime", parse_dates=["datetime"])
 
+    # Untuk tiap kombinasi: buat dataset dengan fitur itu saja, lalu latih baseline.
     results = {}
     for code, columns in config.ABLATION_FEATURE_SETS.items():
         print(f"    ===== {code}: {len(columns)} fitur")
@@ -946,6 +1016,7 @@ def stage_ablation() -> None:
         build_dataset(features, columns, path)
         metrics = train_and_evaluate(f"ablation_{code}", config.BASELINE_CONFIG, dataset_path=path)
 
+        # Catat metrik validasi dan uji kombinasi ini.
         data = np.load(path)
         predictions = np.load(metrics["run_dir"] / "predictions.npz")
         results[code] = {
@@ -960,6 +1031,7 @@ def stage_ablation() -> None:
             "run_dir": str(metrics["run_dir"].relative_to(config.ROOT_DIR)),
         }
 
+    # Simpan dan tampilkan perbandingan A0-A3.
     summary = pd.DataFrame([{"kode": code, **r} for code, r in results.items()])
 
     out_dir = new_run_dir(config.RESULTS_DIR, "ablation")
@@ -981,6 +1053,7 @@ def _official_runs(data) -> dict:
 
     from src.utils.run_store import latest_run_dir
 
+    # Untuk tiap model: cari run terbaru, pastikan datasetnya sama, lalu baca hyperparameternya.
     runs = {}
     for label, run_name in config.EVAL_MODELS.items():
         run = latest_run_dir(config.RUNS_DIR, run_name, seed=config.RANDOM_SEED)
@@ -1006,20 +1079,24 @@ def _compare_variants(variants: dict, data, out_dir) -> pd.DataFrame:
     from src.evaluation.metrics import compare_models, directional_accuracy, return_rmse
     from src.features import returns_to_price
 
+    # Semua varian dibandingkan pada jumlah jam yang sama.
     width = next(iter(variants.values()))["val"].shape[1]
     y_val, y_test = data["y_val"][:, :width], data["y_test"][:, :width]
     anchors = data["anchor_prices_test"]
+    # Metrik data uji dalam USD.
     test = compare_models(
         returns_to_price(anchors, y_test),
         y_test,
         {n: (returns_to_price(anchors, v["test"]), v["test"]) for n, v in variants.items()},
     ).rename(columns={"DA_t24": f"DA_t{width}"})  # compare_models: arah kolom terakhir
+    # Simulasi trading dengan sinyal masing-masing varian.
     features = pd.read_csv(config.FEATURES_CSV, index_col="datetime", parse_dates=["datetime"])
     bars = pd.read_csv(config.PRICE_CLEAN_CSV, index_col="datetime", parse_dates=["datetime"])
     trading = simulate_trading(
         {n: v["signal"] for n, v in variants.items()}, data, features, bars, out_dir
     )
 
+    # Jam yang ditampilkan di ringkasan, dan RMSE prediksi nol sebagai pembanding skill.
     report = [h for h in config.EXPERIMENT_REPORT_HORIZONS if h <= width]
     zero_rmse = np.sqrt((y_val**2).mean(axis=0))
     rows, horizon_rows = [], []
@@ -1039,6 +1116,7 @@ def _compare_variants(variants: dict, data, out_dir) -> pd.DataFrame:
             }
             for h, (r, sk, d) in enumerate(zip(rmse, skill, da, strict=True))
         ]
+        # Satu baris ringkasan per varian: metrik validasi, uji, dan trading.
         val_rmse = return_rmse(y_val, v["val"])
         row = {
             "model": v["model"],
@@ -1057,6 +1135,7 @@ def _compare_variants(variants: dict, data, out_dir) -> pd.DataFrame:
         row["run_dir"] = str(v["run_dir"].relative_to(config.ROOT_DIR))
         rows.append(row)
 
+    # Simpan dan tampilkan ringkasannya.
     summary = pd.DataFrame(rows)
     summary.to_csv(out_dir / "summary.csv", index=False)
     pd.DataFrame(horizon_rows).to_csv(out_dir / "horizon.csv", index=False)
@@ -1082,6 +1161,7 @@ def stage_horizon() -> None:
 
     from src.utils.run_store import new_run_dir
 
+    # Pastikan semua data yang dibutuhkan sudah ada.
     for path in (config.DATASET_NPZ, config.FEATURES_CSV, config.PRICE_CLEAN_CSV):
         if not path.exists():
             raise FileNotFoundError(f"{path} belum ada — jalankan --stage build_features.")
@@ -1089,6 +1169,7 @@ def stage_horizon() -> None:
     h = config.HORIZON_EXPERIMENT
     if not 1 <= h < data["y_train"].shape[1]:
         raise ValueError(f"HORIZON_EXPERIMENT harus 1..{data['y_train'].shape[1] - 1}")
+    # Buat dataset baru: input sama, target dipotong sampai jam ke-h.
     path = config.PROCESSED_DIR / f"dataset_h{h}.npz"
     np.savez_compressed(
         path,
@@ -1102,11 +1183,14 @@ def stage_horizon() -> None:
     variants = {}  # per model: resmi sinyal t+24, resmi sinyal t+H, model t+H
     for label, (run_name, run, hyperparams) in _official_runs(data).items():
         print(f"    ===== {label} t+{h}")
+        # Latih model khusus horizon pendek dengan hyperparameter model resminya.
         metrics = train_and_evaluate(f"h{h}_{run_name}", hyperparams, dataset_path=path)
         official = np.load(run / "predictions.npz")
         new = np.load(metrics["run_dir"] / "predictions.npz")
         common = {"model": label, "hyperparams": hyperparams}
+        # Prediksi model resmi dipotong supaya bisa dibandingkan di jam yang sama.
         val, test = official["y_pred_val"][:, :h], official["y_pred_test"][:, :h]
+        # Varian 1: model resmi, sinyal dari t+24.
         variants[f"{label}-t24"] = {
             **common,
             "varian": "resmi t+24, sinyal t+24",
@@ -1116,6 +1200,7 @@ def stage_horizon() -> None:
             "test": test,
             "signal": official["y_pred_test"],
         }
+        # Varian 2: model resmi, sinyal dari jam ke-h.
         variants[f"{label}-t24-s{h}"] = {
             **common,
             "varian": f"resmi t+24, sinyal t+{h}",
@@ -1125,6 +1210,7 @@ def stage_horizon() -> None:
             "test": test,
             "signal": test,
         }
+        # Varian 3: model khusus horizon pendek.
         variants[f"{label}-t{h}"] = {
             **common,
             "varian": f"model t+{h}",
@@ -1135,6 +1221,7 @@ def stage_horizon() -> None:
             "signal": new["y_pred_test"],
         }
 
+    # Bandingkan ketiga varian dan simpan hasilnya.
     out_dir = new_run_dir(config.RESULTS_DIR, "horizon")
     print(
         f"    Ringkasan horizon (metrik di t+1..t+{h} untuk semua varian; dipilih dari "
@@ -1153,6 +1240,7 @@ def stage_horizon() -> None:
     actual = returns_to_price(anchors, data["y_test"][:, :h])
     change, direction, winrate = {}, {}, {}
     for label in config.EVAL_MODELS:
+        # Hitung perubahan RMSE model baru terhadap model resmi, per jam.
         off, new = variants[f"{label}-t24"], variants[f"{label}-t{h}"]
         val_rmse = {
             k: np.sqrt(((y_val - v["val"]) ** 2).mean(axis=0))
@@ -1166,14 +1254,17 @@ def stage_horizon() -> None:
             "validasi": val_rmse["new"] / val_rmse["off"] - 1,
             "uji": test_rmse["new"] / test_rmse["off"] - 1,
         }
+        # Ketepatan arah per jam untuk kedua model.
         direction[label] = {
             k: [directional_accuracy(y_val, v["val"], i) for i in range(h)]
             for k, v in (("resmi", off), ("baru", new))
         }
+    # Susun WinRate per model, varian, dan rasio RR.
     for v, row in zip(variants.values(), summary.itertuples(index=False), strict=True):
         winrate.setdefault(v["model"], {})[v["kunci"]] = {
             rr: getattr(row, f"win_rate_rr{rr:g}") for rr in config.RR_RATIOS
         }
+    # Gambar ketiga grafik ke folder hasil.
     for fn, name, values in (
         (plots.plot_horizon_rmse_change, "h1_perubahan_rmse", change),
         (plots.plot_horizon_direction, "h2_arah_validasi", direction),
@@ -1195,13 +1286,16 @@ def stage_window_search() -> None:
     from src.evaluation.metrics import directional_accuracy
     from src.utils.run_store import new_run_dir
 
+    # Pastikan fitur dan harga bersih sudah ada.
     for path in (config.FEATURES_CSV, config.PRICE_CLEAN_CSV):
         if not path.exists():
             raise FileNotFoundError(f"{path} belum ada — jalankan --stage build_features.")
     features = pd.read_csv(config.FEATURES_CSV, index_col="datetime", parse_dates=["datetime"])
     bars = pd.read_csv(config.PRICE_CLEAN_CSV, index_col="datetime", parse_dates=["datetime"])
+    # Anchor pertama disamakan dengan window terpanjang, supaya jendelanya sama.
     first_anchor = max(config.WINDOW_CANDIDATES) - 1
 
+    # Untuk tiap panjang window: buat dataset, latih baseline, lalu catat hasilnya.
     rows, trading = [], []
     for window in config.WINDOW_CANDIDATES:
         print(f"    ===== window {window} bar ({window / 23:g} hari trading)")
@@ -1232,11 +1326,13 @@ def stage_window_search() -> None:
                 "run_dir": str(metrics["run_dir"].relative_to(config.ROOT_DIR)),
             }
         )
+        # Simulasi trading untuk window ini.
         summary = simulate_trading(
             {f"window_{window}": predictions["y_pred_test"]}, data, features, bars
         )
         trading.append(summary.assign(window=window))
 
+    # Pilih window dengan RMSE validasi terkecil, lalu gabungkan WinRate ke ringkasan.
     summary = pd.DataFrame(rows)
     trades = pd.concat(trading, ignore_index=True)
     best = summary.loc[summary["val_return_rmse"].idxmin()]
@@ -1245,6 +1341,7 @@ def stage_window_search() -> None:
         summary[f"win_rate_rr{rr:g}"] = summary["window"].map(part["win_rate"])
         summary[f"ev_rr{rr:g}"] = summary["window"].map(part["expected_value_r"])
 
+    # Simpan dan tampilkan hasilnya.
     out_dir = new_run_dir(config.RESULTS_DIR, "window_search")
     summary.to_csv(out_dir / "summary.csv", index=False)
     trades.to_csv(out_dir / "trading.csv", index=False)
@@ -1273,6 +1370,7 @@ def stage_window_diagnostic() -> None:
     """
     import os
 
+    # Sembunyikan log TensorFlow yang tidak perlu.
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
     import keras
     import numpy as np
@@ -1284,6 +1382,7 @@ def stage_window_diagnostic() -> None:
     )
     from src.utils.run_store import latest_run_dir, new_run_dir, save_json
 
+    # Muat data validasi dan run baseline terbaru, lalu pastikan datasetnya cocok.
     data = np.load(config.DATASET_NPZ)
     X_val = data["X_val"]
     run = latest_run_dir(config.RUNS_DIR, config.EVAL_MODELS["Baseline"], seed=config.RANDOM_SEED)
@@ -1293,20 +1392,24 @@ def stage_window_diagnostic() -> None:
     if not np.array_equal(saved["anchor_times_test"], data["anchor_times_test"]):
         raise ValueError(f"{run} dilatih dari dataset.npz yang berbeda — latih ulang.")
 
+    # Ambil bobot lapisan LSTM dari model yang tersimpan.
     model = keras.models.load_model(run / "model.keras")
     lstm = next(layer for layer in model.layers if isinstance(layer, keras.layers.LSTM))
     kernel, recurrent, bias = (np.asarray(w) for w in lstm.get_weights())
 
+    # Uji 1: seberapa besar prediksi berubah bila input lama dihapus.
     sensitivity = memory_sensitivity(
         lambda X: model.predict(X, verbose=0, batch_size=256),
         X_val,
         config.WINDOW_DIAG_KEEP_STEPS,
     )
+    # Uji 2: baca nilai forget gate tiap unit.
     forget = forget_gate_activations(kernel, recurrent, bias, X_val)
     summary, per_unit = summarize_forget_gate(
         forget, bias, config.WINDOW_DIAG_LAST_STEPS, config.WINDOW_DIAG_DECAY_HOURS
     )
 
+    # Simpan hasil kedua uji dan sumber datanya.
     out_dir = new_run_dir(config.RESULTS_DIR, "window_diagnostic")
     sensitivity.to_csv(out_dir / "sensitivity.csv", index=False)
     pd.DataFrame([{"units": recurrent.shape[0], **summary}]).to_csv(
@@ -1325,6 +1428,7 @@ def stage_window_diagnostic() -> None:
         out_dir / "sources.json",
     )
 
+    # Tampilkan ringkasan di terminal.
     print(f"    Baseline ({run.relative_to(config.ROOT_DIR)}), {len(X_val)} jendela validasi")
     print(
         "    sensitivitas: "
@@ -1362,6 +1466,7 @@ def stage_figures() -> None:
     from src.utils.run_store import latest_run_dir
     from src.utils.wording import Wording
 
+    # made = grafik yang dibuat, skipped = grafik yang dilewati beserta alasannya.
     out = config.FIGURES_DIR
     made, skipped = [], []
     wording = Wording(config.WORDING_YAML)
@@ -1374,6 +1479,7 @@ def stage_figures() -> None:
     periods = text.common_text("periode")
     segments = []
     for key, part in zip(("latih", "validasi", "uji"), parts, strict=True):
+        # Hitung perubahan harga dari awal sampai akhir periode untuk labelnya.
         change = f"{(part['close'].iloc[-1] / part['close'].iloc[0] - 1) * 100:+.0f}"
         label = text("label_periode", periode=periods[key], perubahan=change.replace("-", "−"))
         segments.append({"label": label, "start": part.index[0], "end": part.index[-1]})
@@ -1450,7 +1556,7 @@ def stage_figures() -> None:
     else:
         skipped.append("04-06 (belum ada model terlatih)")
 
-    # 7. WinRate + interval kepercayaan (dari make evaluate terakhir)
+    # 7. WinRate per model dan rasio RR (dari make evaluate terakhir)
     evaluation = latest_run_dir(config.RESULTS_DIR, "evaluation")
     expected = {k: str(v.relative_to(config.ROOT_DIR)) for k, v in runs.items()}
     if evaluation is None:
@@ -1511,6 +1617,7 @@ def stage_figures() -> None:
     else:
         skipped.append("11 konfirmasi (jalankan make confirm-pso / confirm-de dulu)")
 
+    # Tampilkan daftar grafik yang dibuat dan yang dilewati.
     for path in made:
         print(f"    ✓ {path.relative_to(config.ROOT_DIR)}")
     for reason in skipped:
@@ -1537,18 +1644,22 @@ def stage_tables() -> None:
     from src.utils.run_store import latest_run_dir
     from src.utils.wording import Wording
 
+    # made = tabel yang akan ditulis, skipped = tabel yang dilewati beserta alasannya.
     wording = Wording(config.WORDING_YAML)
     made: list[T.Table] = []
     skipped: list[str] = []
 
     def rel(path) -> str:
+        # Path relatif terhadap folder proyek, untuk kolom sumber.
         return str(path.relative_to(config.ROOT_DIR))
 
     def add(name: str, source: str, build, wording_name: str | None = None, **title_values):
+        # Ambil teks tabel dari wording.yaml, bangun isinya, lalu masukkan ke daftar.
         text = wording.table(wording_name or name)
         made.append(T.make_table(name, text, source, build(text), **title_values))
 
     # --- Data & preprocessing ----------------------------------------------
+    # Muat data mentah untuk ringkasan dataset.
     raw = load_price_data(config.PRICE_RAW_CSV)
     macro = load_macro_data(config.MACRO_RAW_CSV)
     vintages = load_release_history(config.CPI_VINTAGES_CSV)
@@ -1560,6 +1671,7 @@ def stage_tables() -> None:
             raw, macro, vintages, n_releases, config.TICKER, config.FRED_SERIES, t
         ),
     )
+    # Ulangi cleaning untuk mendapatkan angka missing value dan daftar lubangnya.
     clean, stats = clean_price_data(
         raw,
         freq=config.INTERVAL,
@@ -1576,6 +1688,7 @@ def stage_tables() -> None:
         lambda t: T.filled_gaps_table(gaps, config.MARKET_TZ, t),
     )
 
+    # Pembagian data dan proporsi nilai yang keluar dari rentang data latih.
     features = pd.read_csv(config.FEATURES_CSV, index_col="datetime", parse_dates=["datetime"])
     parts = dict(
         zip(
@@ -1585,6 +1698,7 @@ def stage_tables() -> None:
         )
     )
     add("pembagian_data", rel(config.FEATURES_CSV), lambda t: T.split_table(parts, t))
+    # Level harga dan makro ikut diperiksa walaupun tidak dipakai model.
     levels = ["close", "ema_10", "swing_high", "swing_low", "dxy", "fed_funds"]
     columns = levels + [c for c in config.FEATURE_COLUMNS if c not in levels]
     scaler = fit_scaler(parts["latih"], columns, config.FEATURE_RANGE)
@@ -1597,12 +1711,14 @@ def stage_tables() -> None:
         rel(config.FEATURES_CSV),
         lambda t: T.out_of_range_table(shares, config.FEATURE_COLUMNS, config.CLIP_COLUMNS, t),
     )
+    # Korelasi fitur Fibonacci: versi yang dipakai (mutlak) dan versi bertanda.
     for signed, name in ((False, "korelasi_fibonacci"), (True, "korelasi_fibonacci_bertanda")):
         add(
             name,
             rel(config.FEATURES_CSV),
             lambda t, signed=signed: T.fib_correlation(features, config.FIB_RATIOS, signed, t),
         )
+    # Ukuran data sekuensial tiap bagian.
     data = np.load(config.DATASET_NPZ)
     strides = {
         "train": config.TRAIN_STRIDE_HOURS,
@@ -1617,6 +1733,7 @@ def stage_tables() -> None:
 
     # --- Prediksi model resmi ---------------------------------------------
     runs, preds_val, preds_test = {}, {}, {}
+    # Ambil prediksi run terbaru tiap model resmi.
     for label, run_name in config.EVAL_MODELS.items():
         run = latest_run_dir(config.RUNS_DIR, run_name, seed=config.RANDOM_SEED)
         if run is None:
@@ -1627,6 +1744,7 @@ def stage_tables() -> None:
         runs[label] = run
         preds_val[label], preds_test[label] = saved["y_pred_val"], saved["y_pred_test"]
 
+    # Konfigurasi dan hasil baseline, termasuk RMSE per jam di data validasi.
     if "Baseline" in runs:
         run = runs["Baseline"]
         settings = json.loads((run / "config.json").read_text())
@@ -1646,6 +1764,7 @@ def stage_tables() -> None:
     else:
         skipped.append("baseline (jalankan make baseline)")
 
+    # Hasil pencarian panjang window.
     window = latest_run_dir(config.RESULTS_DIR, "window_search")
     if window is not None:
         w = pd.read_csv(window / "summary.csv")
@@ -1661,6 +1780,7 @@ def stage_tables() -> None:
         skipped.append("window (jalankan make window)")
 
     # --- Optimasi & tuning -------------------------------------------------
+    # Rangkum hasil pencarian dan model final PSO dan DE.
     rows = []
     for algo in ("pso", "de"):
         search = latest_run_dir(config.RUNS_DIR, f"{algo}_search")
@@ -1693,6 +1813,7 @@ def stage_tables() -> None:
     else:
         skipped.append("hasil_optimasi (jalankan make pso / make de)")
 
+    # Tabel penyaringan dan konfirmasi untuk tiap algoritma.
     tuning = config.RESULTS_DIR / "tuning"
     percent = ["val_da_t24", "test_da_t24", "win_rate_rr1", "win_rate_rr2"]
     for algo in ("pso", "de"):
@@ -1734,6 +1855,7 @@ def stage_tables() -> None:
 
     # --- Evaluasi data uji & trading ---------------------------------------
     if preds_test:
+        # RMSE per jam dan perilaku prediksi di data uji.
         actual = returns_to_price(data["anchor_prices_test"], data["y_test"])
         prices = {n: returns_to_price(data["anchor_prices_test"], p) for n, p in preds_test.items()}
         add(
@@ -1748,11 +1870,13 @@ def stage_tables() -> None:
                 data["y_val"], data["y_test"], preds_val, preds_test, t
             ),
         )
+    # Metrik uji dan trading dari hasil make evaluate terakhir.
     evaluation = latest_run_dir(config.RESULTS_DIR, "evaluation")
     expected = {k: rel(v) for k, v in runs.items()}
     if evaluation is None:
         skipped.append("metrik uji & trading (jalankan make evaluate)")
     elif json.loads((evaluation / "sources.json").read_text()) != expected:
+        # Evaluasi terakhir dihitung dari model lama, jadi tidak dipakai.
         skipped.append("metrik uji & trading (evaluate terakhir memakai model lama; make evaluate)")
     else:
         comparison = pd.read_csv(evaluation / "comparison.csv")
@@ -1765,6 +1889,7 @@ def stage_tables() -> None:
         )
         trading = pd.read_csv(evaluation / "trading_summary.csv")
         add("winrate", rel(evaluation), lambda t: T.winrate_table(trading, t))
+        # Komposisi sinyal beli/jual diambil dari daftar transaksi RR 1:1.
         trades = {
             name: pd.read_csv(evaluation / f"trades_{name.lower().replace('-', '_')}_rr1.csv")
             for name in trading["model"].unique()
@@ -1776,6 +1901,7 @@ def stage_tables() -> None:
     if ablation is None:
         skipped.append("ablasi (jalankan make ablation)")
     else:
+        # Metrik tiap kombinasi fitur.
         summary = pd.read_csv(ablation / "summary.csv")
         keys = list(wording.table("ablasi").entries["kolom"])
         add(
@@ -1783,6 +1909,7 @@ def stage_tables() -> None:
             rel(ablation),
             lambda t: T.select(summary, keys, t, percent=["val_da_t24", "test_da_t24"]),
         )
+        # Perilaku prediksi tiap kombinasi di data uji.
         y_test, preds = {}, {}
         for row in summary.itertuples(index=False):
             dataset = config.PROCESSED_DIR / f"dataset_ablation_{row.kode}.npz"
@@ -1796,6 +1923,7 @@ def stage_tables() -> None:
             lambda t: T.ablation_behavior(y_test, preds, t),
         )
 
+    # Tulis semua tabel, lalu tampilkan daftarnya.
     out = config.RESULTS_DIR / "tables"
     for path in T.write_tables(made, out, wording.section("berkas_tabel")):
         print(f"    ✓ {path.relative_to(config.ROOT_DIR)}")
@@ -1826,6 +1954,7 @@ STAGE_FUNCS = {
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    # Argumen: --stage (tahap yang dijalankan) dan --rank (khusus konfirmasi).
     parser = argparse.ArgumentParser(
         prog="main.py",
         description="Pipeline prediksi XAU/USD jangka pendek dengan LSTM (PSO & DE).",
@@ -1850,6 +1979,7 @@ def main(argv: list[str] | None = None) -> int:
     pipeline = tuple(st for st in STAGES if not st.startswith(("screen_", "confirm_")))
     stages = pipeline if args.stage == "all" else (args.stage,)
 
+    # Jalankan tahap satu per satu; tahap konfirmasi butuh peringkat kombinasinya.
     for name in stages:
         print(f"==> stage: {name}")
         if name.startswith("confirm_"):
