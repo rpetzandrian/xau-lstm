@@ -1,0 +1,20 @@
+{
+  "data": "X_val dataset.npz",
+  "n_val": 2441,
+  "seq_len": 115,
+  "keep_steps": [
+    1,
+    3,
+    6,
+    12,
+    23,
+    46,
+    69
+  ],
+  "last_steps": 24,
+  "runs": {
+    "Baseline": "results/models/baseline/20261010-132453",
+    "LSTM-PSO": "results/models/lstm_pso/20261011-132534",
+    "LSTM-DE": "results/models/lstm_de/20261011-132733"
+  }
+}

@@ -22,10 +22,12 @@ STAGES = (
     "confirm_pso",
     "confirm_de",
     "evaluate",
+    "segment",
     "ablation",
     "e1",
     "horizon",
     "window_search",
+    "window_diagnostic",
     "figures",
     "tables",
 )
@@ -863,6 +865,78 @@ def simulate_trading(predictions: dict, data, features, bars, out_dir=None) -> p
     return pd.DataFrame(summaries)
 
 
+def stage_segment() -> None:
+    """Bab IV — performa model resmi per kondisi pasar di data uji (tanpa pelatihan).
+
+    Jendela uji dibagi menurut arah harga t+24 aktual dan volatilitas 24 jam ke depan
+    (dibagi di median); ditambah komposisi arah tiap periode data & bias prediksi t+24.
+    """
+    import numpy as np
+
+    from src.evaluation.segmentation import (
+        prediction_bias,
+        segment_masks,
+        segment_metrics,
+        split_drift,
+    )
+    from src.features import returns_to_price
+    from src.utils.run_store import new_run_dir, save_json
+
+    data = np.load(config.DATASET_NPZ)
+    runs = _official_runs(data)
+    anchors, y_test = data["anchor_prices_test"], data["y_test"]
+    actual = returns_to_price(anchors, y_test)
+    masks, threshold = segment_masks(y_test, anchors)
+
+    segments, bias = [], []
+    for label, (_, run, _) in runs.items():
+        saved = np.load(run / "predictions.npz")
+        predicted = returns_to_price(anchors, saved["y_pred_test"])
+        segments.append(
+            segment_metrics(actual, predicted, y_test, saved["y_pred_test"], masks).assign(
+                model=label
+            )
+        )
+        for split in ("val", "test"):
+            bias.append(
+                {
+                    "model": label,
+                    "data": split,
+                    **prediction_bias(data[f"y_{split}"], saved[f"y_pred_{split}"]),
+                }
+            )
+    segments = pd.concat(segments, ignore_index=True)
+    bias = pd.DataFrame(bias)
+    drift = split_drift({s: data[f"y_{s}"] for s in ("train", "val", "test")})
+
+    out_dir = new_run_dir(config.RESULTS_DIR, "segment")
+    segments.to_csv(out_dir / "segments.csv", index=False)
+    drift.to_csv(out_dir / "drift.csv", index=False)
+    bias.to_csv(out_dir / "bias.csv", index=False)
+    save_json(
+        {
+            "volatility_threshold": threshold,
+            "runs": {
+                label: str(run.relative_to(config.ROOT_DIR)) for label, (_, run, _) in runs.items()
+            },
+        },
+        out_dir / "sources.json",
+    )
+
+    fmt = {"float_format": lambda v: f"{v:.2f}"}
+    order = list(dict.fromkeys(segments["segmen"]))
+    for metric in ("MAE", "arah_pct"):
+        table = segments.pivot(index="segmen", columns="model", values=metric).loc[order]
+        table.insert(0, "n", segments.drop_duplicates("segmen").set_index("segmen")["n"])
+        print(f"    {metric} uji per segmen (volatilitas dibagi di {threshold * 100:.2f}%):")
+        print(table[["n", *runs]].to_string(**fmt))
+    print("    komposisi arah t+24 aktual per periode:")
+    print(drift.to_string(index=False, **fmt))
+    print("    bias prediksi t+24:")
+    print(bias.to_string(index=False, **fmt))
+    print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
+
+
 def stage_ablation() -> None:
     """Ablasi fitur A0–A3 dengan hyperparameter baseline."""
     import numpy as np
@@ -1244,6 +1318,87 @@ def stage_window_search() -> None:
     print(
         f"    terbaik: window {int(best['window'])} bar "
         f"(val return RMSE {best['val_return_rmse']:.6f})"
+    )
+    print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
+
+
+def stage_window_diagnostic() -> None:
+    """Kenapa hasil window search hampir identik: memori efektif LSTM baseline (tanpa pelatihan).
+
+    Pada data validasi dataset.npz: (1) uji sensitivitas — langkah input selain k jam
+    terakhir diganti rata-rata, ukur perubahan prediksi; (2) forget gate — rumus LSTM
+    dijalankan ulang dari bobot model untuk membaca aktivasinya.
+    """
+    import os
+
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+    import keras
+    import numpy as np
+
+    from src.evaluation.window_diagnostic import (
+        forget_gate_activations,
+        memory_sensitivity,
+        summarize_forget_gate,
+    )
+    from src.utils.run_store import latest_run_dir, new_run_dir, save_json
+
+    data = np.load(config.DATASET_NPZ)
+    X_val = data["X_val"]
+    run = latest_run_dir(config.RUNS_DIR, config.EVAL_MODELS["Baseline"], seed=config.RANDOM_SEED)
+    if run is None:
+        raise FileNotFoundError("Belum ada run baseline — jalankan make baseline.")
+    saved = np.load(run / "predictions.npz")
+    if not np.array_equal(saved["anchor_times_test"], data["anchor_times_test"]):
+        raise ValueError(f"{run} dilatih dari dataset.npz yang berbeda — latih ulang.")
+
+    model = keras.models.load_model(run / "model.keras")
+    lstm = next(layer for layer in model.layers if isinstance(layer, keras.layers.LSTM))
+    kernel, recurrent, bias = (np.asarray(w) for w in lstm.get_weights())
+
+    sensitivity = memory_sensitivity(
+        lambda X: model.predict(X, verbose=0, batch_size=256),
+        X_val,
+        config.WINDOW_DIAG_KEEP_STEPS,
+    )
+    forget = forget_gate_activations(kernel, recurrent, bias, X_val)
+    summary, per_unit = summarize_forget_gate(
+        forget, bias, config.WINDOW_DIAG_LAST_STEPS, config.WINDOW_DIAG_DECAY_HOURS
+    )
+
+    out_dir = new_run_dir(config.RESULTS_DIR, "window_diagnostic")
+    sensitivity.to_csv(out_dir / "sensitivity.csv", index=False)
+    pd.DataFrame([{"units": recurrent.shape[0], **summary}]).to_csv(
+        out_dir / "forget_gate.csv", index=False
+    )
+    per_unit.to_csv(out_dir / "forget_gate_per_unit.csv", index=False)
+    save_json(
+        {
+            "data": "X_val dataset.npz",
+            "n_val": int(len(X_val)),
+            "seq_len": int(X_val.shape[1]),
+            "keep_steps": list(config.WINDOW_DIAG_KEEP_STEPS),
+            "last_steps": config.WINDOW_DIAG_LAST_STEPS,
+            "run": str(run.relative_to(config.ROOT_DIR)),
+        },
+        out_dir / "sources.json",
+    )
+
+    print(f"    Baseline ({run.relative_to(config.ROOT_DIR)}), {len(X_val)} jendela validasi")
+    print(
+        "    sensitivitas: "
+        + " | ".join(
+            f"{int(r.jam_dipertahankan)} j -> {r.perubahan_pct:.2f}%"
+            for r in sensitivity.itertuples()
+        )
+    )
+    print(
+        f"    forget gate {summary['forget_rata2']:.3f} "
+        f"(per unit {summary['unit_min']:.3f}–{summary['unit_maks']:.3f}, "
+        f">0,8: {summary['unit_gt_0_8']}/{recurrent.shape[0]}), "
+        f"bias {summary['bias_forget_rata2']:.3f}, "
+        + ", ".join(
+            f"sisa {k} j {summary[f'sisa_{k}j_rata2']:.1e}" for k in config.WINDOW_DIAG_DECAY_HOURS
+        )
     )
     print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
 
@@ -1718,10 +1873,12 @@ STAGE_FUNCS = {
     "confirm_pso": stage_confirm_pso,
     "confirm_de": stage_confirm_de,
     "evaluate": stage_evaluate,
+    "segment": stage_segment,
     "ablation": stage_ablation,
     "e1": stage_e1,
     "horizon": stage_horizon,
     "window_search": stage_window_search,
+    "window_diagnostic": stage_window_diagnostic,
     "figures": stage_figures,
     "tables": stage_tables,
 }

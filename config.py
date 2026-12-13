@@ -70,6 +70,10 @@ FORECAST_HORIZON = 24
 # Kandidat panjang window input untuk make window (1 hari trading = 23 bar H1):
 # 1, 2, 3 hari, 1 minggu, 2 minggu. Dicari dengan konfigurasi baseline.
 WINDOW_CANDIDATES = (23, 46, 69, 115, 230)
+# make window-diag (tanpa pelatihan): uji sensitivitas memori & forget gate LSTM baseline.
+WINDOW_DIAG_KEEP_STEPS = (1, 3, 6, 12, 23, 46, 69)  # jam terakhir yang dipertahankan
+WINDOW_DIAG_LAST_STEPS = 24  # forget gate dirata-rata di langkah-langkah terakhir ini
+WINDOW_DIAG_DECAY_HOURS = (12, 23, 46)  # sisa memori f^k yang dilaporkan
 
 EMA_PERIOD = 10
 RSI_PERIOD = 14

@@ -1,0 +1,8 @@
+{
+  "volatility_threshold": 0.017678095493465662,
+  "runs": {
+    "Baseline": "results/models/baseline/20261010-132453",
+    "LSTM-PSO": "results/models/lstm_pso/20261011-132534",
+    "LSTM-DE": "results/models/lstm_de/20261011-132733"
+  }
+}
