@@ -5,21 +5,6 @@ multi-input — indikator teknikal, Fibonacci Retracement, dan variabel
 makroekonomi — dengan optimasi hyperparameter memakai **PSO** dan **DE**.
 
 - Arsitektur & pemetaan modul ke bab proposal: [`CLAUDE.md`](CLAUDE.md)
-- Checklist kerja per tahap: [`WALKTHROUGH.md`](WALKTHROUGH.md)
-- Metodologi (Bab III): [`METODOLOGY.tex`](METODOLOGY.tex)
-
-## Status
-
-| Walkthrough | Tahap | Status |
-| --- | --- | --- |
-| 1–3 | Environment, data harga H1, data makro FRED | ✅ selesai |
-| 4 | Penanganan missing value | ✅ selesai |
-| 5 | Feature engineering | ✅ selesai |
-| 6–7 | Split, normalisasi, data sekuensial | ✅ selesai |
-| 8 | LSTM baseline | 🟡 kode siap, belum dilatih |
-| 9–10 | Optimasi PSO & DE | 🟡 kode siap, belum dijalankan |
-| 11–12 | Evaluasi & simulasi trading | 🟡 kode siap, menunggu model terlatih |
-| 13 | Penulisan Bab IV–V | ⬜ belum |
 
 ## Setup
 
@@ -46,7 +31,8 @@ make de          # 3.6.2    optimasi DE + latih LSTM-DE final
 make evaluate    # 3.7–3.8  metrik, grafik, simulasi trading
 make ablation    # Bab IV   kontribusi kelompok fitur (A0–A3)
 make window      # Bab IV   cari panjang window input (baseline)
-make e1          # Eksperimen E1: target per horizon diskalakan std data latih
+make window-diag # Bab IV   diagnostik memori LSTM baseline (tanpa latih)
+make segment     # Bab IV   segmentasi kondisi pasar data uji + bias prediksi (tanpa latih)
 make horizon     # Eksperimen horizon: model khusus t+12 vs model resmi t+24
 make screen-pso  # Bab IV   tuning tahap 1: penyaringan kombinasi PSO
 make screen-de   # Bab IV   tuning tahap 1: penyaringan kombinasi DE
@@ -68,22 +54,23 @@ make kaggle-bundle  # bungkus kode + data untuk Kaggle (lihat bagian Kaggle)
 | `make pso` / `make de` | Cari hyperparameter terbaik, lalu latih model final | `main.py --stage optimize_pso` / `optimize_de` |
 | `make optimize` | PSO lalu DE | |
 | `make evaluate` | Tabel MAE/RMSE/MAPE/R²/arah, grafik, simulasi trading untuk run terbaru tiap model | `main.py --stage evaluate` |
-| `make figures` | Buat ulang 9 grafik skripsi (harga & periode, loss, konvergensi, aktual vs prediksi, RMSE per horizon, arah naik/turun, WinRate, ablasi, pencarian window, penyaringan & konfirmasi tuning PSO/DE) dari run terbaru | `main.py --stage figures` |
+| `make figures` | Buat ulang 11 grafik skripsi (harga & periode, loss, konvergensi, aktual vs prediksi, RMSE per horizon, arah naik/turun, WinRate, ablasi, pencarian window, penyaringan & konfirmasi tuning PSO/DE) dari run terbaru | `main.py --stage figures` |
 | `make tables` | Tulis semua tabel Bab IV (dataset, preprocessing, baseline, window, optimasi & tuning, evaluasi, trading, ablasi) ke `results/tables/`: satu CSV per tabel + `semua_tabel.md` berformat Indonesia + `README.md` indeks | `main.py --stage tables` |
 | `make laporan` | `make figures` + `make tables`. Semua teks grafik & tabel (judul, kolom, label sumbu, legenda) ada di `wording.yaml`; ubah di sana lalu jalankan ini — tidak melatih ulang apa pun | |
 | `make ablation` | Latih 4 kombinasi fitur (A0 harga+teknikal, A1 +Fibonacci, A2 +makro, A3 lengkap) dengan setting baseline | `main.py --stage ablation` |
 | `make screen-pso` / `make screen-de` | Tuning tahap 1: semua kombinasi parameter (PSO 12, DE 9) dengan anggaran 6 × (5+1) dan 1/4 jendela latih, diurutkan dari skor | `main.py --stage screen_pso` / `screen_de` |
 | `make confirm-pso RANK=k` / `make confirm-de RANK=k` | Tuning tahap 2: pencarian penuh (110 evaluasi) + model final untuk kombinasi peringkat k (1–4); jalankan satu per satu, tabel konfirmasi diperbarui tiap selesai. Skor kandidat di-cache di `results/optimization_cache/` | `main.py --stage confirm_pso --rank k` |
-| `make e1` | Eksperimen E1: latih ulang Baseline, LSTM-PSO, LSTM-DE (hyperparameter dari run resmi) dengan target tiap horizon dibagi std-nya di data latih, lalu bandingkan dengan model resmi (skill & DA per horizon di validasi, metrik uji, trading). Run di `results/models/e1_*`, ringkasan di `results/e1/`; model resmi tidak tertimpa | `main.py --stage e1` |
 | `make horizon` | Eksperimen horizon: latih Baseline, LSTM-PSO, LSTM-DE (hyperparameter dari run resmi) dengan output t+1..t+12 (`HORIZON_EXPERIMENT`); dataset `dataset_h12.npz` = `dataset.npz` dengan target dipotong, jadi jendelanya identik. Metrik dibandingkan di horizon 1–12; trading untuk sinyal t+24 resmi, sinyal t+12 dari model resmi, dan model t+12. Run di `results/models/h12_*`; ringkasan + 3 grafik (`h1_perubahan_rmse.png`, `h2_arah_validasi.png`, `h3_winrate.png`, teks di `wording.yaml`) di `results/horizon/`; model resmi tidak tertimpa | `main.py --stage horizon` |
 | `make window` | Latih baseline dengan window input 23/46/69/115/230 bar (anchor disamakan), pilih dari RMSE validasi | `main.py --stage window_search` |
+| `make window-diag` | Sensitivitas memori & forget gate LSTM baseline pada data validasi, tanpa melatih. Hasil di `results/window_diagnostic/` | `main.py --stage window_diagnostic` |
+| `make segment` | MAE & ketepatan arah data uji per kondisi pasar (naik/turun, volatilitas), komposisi arah per periode, dan bias prediksi; tanpa melatih. Hasil di `results/segment/` | `main.py --stage segment` |
 | `make train-all` | Baseline, PSO, lalu DE | |
 | `make runs` | Tabel ringkasan semua run dari `results/logs/runs.csv` | |
 | `make lint` / `make lint-fix` | Cek / perbaiki otomatis dengan ruff | `uv run ruff check .` |
 | `make check` | Lint | |
 | `make clean-results` | Hapus semua hasil eksperimen (model, evaluasi, ablasi, grafik, `runs.csv`) setelah konfirmasi `[y/N]`; `data/` tidak disentuh. Lewati konfirmasi: `make clean-results YES=1` | |
 | `make clean-processed` | Hapus `data/processed/` (bisa dibuat ulang dengan `make features`) | |
-| `make clean-cache` | Hapus cache Python, pytest, ruff | |
+| `make clean-cache` | Hapus cache Python dan ruff | |
 
 Seed acak ditetapkan sebagai konstanta `RANDOM_SEED = 1` di `config.py` dan dipakai sama untuk semua model.
 
@@ -117,6 +104,13 @@ make evaluate  → results/evaluation/<waktu>/
                    trades_<model>_rr<rr>.csv  detail tiap trade
 make ablation  → results/models/ablation_A0..A3/<waktu>/  model tiap kombinasi fitur
                → results/ablation/<waktu>/summary.csv   perbandingan antar kombinasi fitur
+make window    → results/models/window_<bar>/<waktu>/    baseline per panjang window
+               → results/window_search/<waktu>/summary.csv
+make horizon   → results/models/h12_*/<waktu>/           model khusus t+12
+               → results/horizon/<waktu>/               ringkasan, trading, grafik
+make segment   → results/segment/<waktu>/               segmentasi & bias
+make window-diag → results/window_diagnostic/<waktu>/   sensitivitas & forget gate
+make tables    → results/tables/                         semua tabel Bab IV
 make figures   → results/figures/01..11_*.png            grafik skripsi (nama file tetap, ditimpa)
 ```
 
@@ -204,10 +198,11 @@ src/
                                  sequence_builder
   models/lstm_model.py     3.5   build_lstm_model, train_model
   optimization/            3.6   base_optimizer, pso, de, objective
-  evaluation/              3.7–3.8  metrics, trading_simulation, plots
-  utils/                   logger, run_store
-tests/                     unit test (tanpa jaringan)
+  evaluation/              3.7–3.8  metrics, trading_simulation, plots, tables,
+                                 segmentation, window_diagnostic
+  utils/                   logger, run_store, wording
+wording.yaml               teks grafik & tabel Bab IV
 data/{raw,processed}/      dataset (tidak di-commit)
-results/{models,figures,logs}/  artefak hasil run (tidak di-commit)
-notebooks/                 eksplorasi/EDA
+results/                   hasil run (model, grafik, log, evaluasi, ablasi tidak di-commit)
+notebooks/kaggle.ipynb     menjalankan tuning di Kaggle (GPU)
 ```

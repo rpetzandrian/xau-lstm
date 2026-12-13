@@ -13,15 +13,12 @@ dependencies = [
     "yfinance>=0.2.50",
     "fredapi>=0.5.2",
     "matplotlib>=3.9",
-    "seaborn>=0.13",
     "python-dotenv>=1.0",
-    "tqdm>=4.66",
     "pyyaml>=6.0.3",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.3",
     "ruff>=0.7",
 ]
 
@@ -36,7 +33,7 @@ package = false
 venvPath = "."
 venv = ".venv"
 extraPaths = ["."]
-include = ["src", "tests", "config.py", "main.py"]
+include = ["src", "config.py", "main.py"]
 
 # "off" tetap melaporkan import tak ketemu dan error sintaks — itu yang berguna
 # di editor. Inferensi tipenya dimatikan karena stub pandas terlalu longgar
@@ -48,14 +45,14 @@ typeCheckingMode = "off"
 
 # Pyrefly adalah type checker/LSP Python yang dipakai Antigravity (extension
 # meta.pyrefly). Tanpa blok ini dia menebak interpreter sendiri, sehingga
-# pandas/numpy/yfinance/pytest muncul sebagai [missing-import] padahal semuanya
+# pandas/numpy/yfinance muncul sebagai [missing-import] padahal semuanya
 # terpasang di .venv. search-path menaruh root proyek di jalur pencarian supaya
 # `import src.*` dan `import config` ikut kebaca — keduanya tidak diinstal
 # sebagai paket, jadi hanya ketemu lewat root.
 [tool.pyrefly]
 python-interpreter = ".venv/bin/python"
 search-path = ["."]
-project-includes = ["src", "tests", "config.py", "main.py"]
+project-includes = ["src", "config.py", "main.py"]
 
 
 [tool.ruff]

@@ -21,11 +21,10 @@ dijalankan/didemokan terpisah lewat `main.py --stage <nama>`.
 | `src/features/`                    | 3.4 Feature Engineering          | `technical_indicators.py`, `fibonacci.py`, `macro_features.py`, `sequence_builder.py` |
 | `src/models/lstm_model.py`         | 3.5 Model LSTM                   | `build_lstm_model()`, `train_model()`                          |
 | `src/optimization/`                | 3.6 Optimasi Hyperparameter      | `base_optimizer.py` (interface), `pso.py`, `de.py`, `objective.py` (RMSE validasi bersama) |
-| `src/evaluation/`                  | 3.7 & 3.8 Simulasi & Evaluasi     | `metrics.py`, `trading_simulation.py`, `plots.py`, `tables.py`              |
-| `src/utils/`                       | -                                 | `logger.py` (logging terpusat), `run_store.py` (folder & log per run latihan) |
+| `src/evaluation/`                  | 3.7 & 3.8 Simulasi & Evaluasi     | `metrics.py`, `trading_simulation.py`, `plots.py`, `tables.py`, `segmentation.py`, `window_diagnostic.py` |
+| `src/utils/`                       | -                                 | `logger.py` (logging terpusat), `run_store.py` (folder & log per run latihan), `wording.py` (pembaca `wording.yaml`) |
 | `main.py`                          | -                                 | Orkestrator: memanggil tahap-tahap di atas lewat `--stage`     |
 | `Makefile`                         | -                                 | Pintasan perintah (`make fetch`, `make features`, `make baseline`, ...) |
-| `tests/`                           | -                                 | Unit test semua modul di `src/` (tanpa jaringan)               |
 
 ## Alur data antar modul
 
@@ -60,7 +59,9 @@ results/  (models/, figures/, logs/)
 
 `main.py` tidak memuat logic sendiri — perannya cuma memanggil fungsi di
 `src/` sesuai urutan di atas, per tahap (`fetch_data`, `build_features`,
-`train_baseline`, `optimize_pso`, `optimize_de`, `evaluate`, `ablation`, `figures`).
+`train_baseline`, `optimize_pso`, `optimize_de`, `screen_pso`, `screen_de`,
+`confirm_pso`, `confirm_de`, `evaluate`, `segment`, `ablation`, `horizon`,
+`window_search`, `window_diagnostic`, `figures`, `tables`).
 
 ## Keputusan desain yang perlu diketahui
 
@@ -76,4 +77,4 @@ results/  (models/, figures/, logs/)
   perbandingan Bab 3.6.1 vs 3.6.2.
 - **`main.py` sebagai tipis orkestrator (thin orchestrator)**: logic berat
   selalu ada di `src/`, bukan di `main.py`, supaya tiap fungsi gampang
-  di-unit-test terpisah dari alur CLI-nya.
+  diuji terpisah dari alur CLI-nya.

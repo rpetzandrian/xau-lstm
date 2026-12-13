@@ -24,7 +24,6 @@ STAGES = (
     "evaluate",
     "segment",
     "ablation",
-    "e1",
     "horizon",
     "window_search",
     "window_diagnostic",
@@ -289,13 +288,10 @@ def stage_train_baseline() -> None:
     train_and_evaluate("baseline", config.BASELINE_CONFIG)
 
 
-def train_and_evaluate(
-    run_name: str, hyperparams: dict, dataset_path=None, target_scale=None
-) -> dict:
+def train_and_evaluate(run_name: str, hyperparams: dict, dataset_path=None) -> dict:
     """Latih satu model, evaluasi di data uji, dan simpan artefaknya.
 
-    Dipakai baseline, model final PSO/DE, ablasi, dan E1. target_scale (per horizon):
-    y dibagi sebelum dilatih, prediksi dikali balik, jadi metrik tetap di skala asli.
+    Dipakai baseline, model final PSO/DE, ablasi, pencarian window, dan eksperimen horizon.
     """
     import hashlib
 
@@ -325,16 +321,12 @@ def train_and_evaluate(
         output_length=data["y_train"].shape[1],
         **hyperparams,
     )
-    y_train, y_val = data["y_train"], data["y_val"]
-    if target_scale is not None:
-        target_scale = np.asarray(target_scale, dtype="float32")
-        y_train, y_val = y_train / target_scale, y_val / target_scale
     history = train_model(
         model,
         data["X_train"],
-        y_train,
+        data["y_train"],
         data["X_val"],
-        y_val,
+        data["y_val"],
         epochs=config.EPOCHS,
         batch_size=config.BATCH_SIZE,
         patience=config.EARLY_STOPPING_PATIENCE,
@@ -342,8 +334,6 @@ def train_and_evaluate(
 
     y_pred_val = model.predict(data["X_val"], verbose=0)
     y_pred_test = model.predict(data["X_test"], verbose=0)
-    if target_scale is not None:
-        y_pred_val, y_pred_test = y_pred_val * target_scale, y_pred_test * target_scale
     anchors = data["anchor_prices_test"]
     actual = returns_to_price(anchors, data["y_test"])
     predicted = returns_to_price(anchors, y_pred_test)
@@ -386,7 +376,6 @@ def train_and_evaluate(
             else [],
             "sequence_length": int(data["X_train"].shape[1]),
             "forecast_horizon": int(data["y_train"].shape[1]),
-            "target_scale": None if target_scale is None else target_scale.tolist(),
             "epochs": config.EPOCHS,
             "batch_size": config.BATCH_SIZE,
             "early_stopping_patience": config.EARLY_STOPPING_PATIENCE,
@@ -1078,53 +1067,6 @@ def _compare_variants(variants: dict, data, out_dir) -> pd.DataFrame:
         .T.to_string(float_format=lambda x: f"{x:.5f}" if abs(x) < 1 else f"{x:.3f}")
     )
     return summary
-
-
-def stage_e1() -> None:
-    """Eksperimen E1: target per horizon diskalakan std data latih, dibanding model resmi.
-
-    Hyperparameter tiap model diambil dari run resmi terbaru, jadi yang berbeda hanya
-    penskalaan target. Run disimpan terpisah (e1_*), model resmi tidak disentuh.
-    Dinilai dari validasi; metrik uji & trading hanya dilaporkan.
-    """
-    import numpy as np
-
-    from src.utils.run_store import new_run_dir, save_json
-
-    for path in (config.DATASET_NPZ, config.FEATURES_CSV, config.PRICE_CLEAN_CSV):
-        if not path.exists():
-            raise FileNotFoundError(f"{path} belum ada — jalankan --stage build_features.")
-    data = np.load(config.DATASET_NPZ)
-    scale = data["y_train"].std(axis=0)
-    print(
-        "    std target latih: "
-        + ", ".join(f"t+{h} {scale[h - 1]:.5f}" for h in config.EXPERIMENT_REPORT_HORIZONS)
-    )
-
-    variants = {}  # resmi lalu E1 per model
-    for label, (run_name, run, hyperparams) in _official_runs(data).items():
-        print(f"    ===== {label}-E1")
-        metrics = train_and_evaluate(f"e1_{run_name}", hyperparams, target_scale=scale)
-        for name, variant, run_dir in (
-            (label, "resmi", run),
-            (f"{label}-E1", "E1", metrics["run_dir"]),
-        ):
-            p = np.load(run_dir / "predictions.npz")
-            variants[name] = {
-                "model": label,
-                "varian": variant,
-                "hyperparams": hyperparams,
-                "run_dir": run_dir,
-                "val": p["y_pred_val"],
-                "test": p["y_pred_test"],
-                "signal": p["y_pred_test"],
-            }
-
-    out_dir = new_run_dir(config.RESULTS_DIR, "e1")
-    print("    Ringkasan E1 (skill = % lebih baik dari prediksi return 0; dipilih dari validasi):")
-    _compare_variants(variants, data, out_dir)
-    save_json({"target_scale": scale.tolist()}, out_dir / "target_scale.json")
-    print(f"    -> {out_dir.relative_to(config.ROOT_DIR)}")
 
 
 def stage_horizon() -> None:
@@ -1875,7 +1817,6 @@ STAGE_FUNCS = {
     "evaluate": stage_evaluate,
     "segment": stage_segment,
     "ablation": stage_ablation,
-    "e1": stage_e1,
     "horizon": stage_horizon,
     "window_search": stage_window_search,
     "window_diagnostic": stage_window_diagnostic,
